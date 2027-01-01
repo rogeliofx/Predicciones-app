@@ -20,9 +20,12 @@ KAPI = "https://api.elections.kalshi.com/trade-api/v2/events"
 def descargar(ruta):
     juegos, ini = {}, date.today() - timedelta(days=750)
     fin = date.today() + timedelta(days=4)
-    while ini <= fin:
-        corte = min(ini + timedelta(days=27), fin)
-        r = requests.get(base.ESPN.format(ruta), timeout=30, params={"dates": f"{ini:%Y%m%d}-{corte:%Y%m%d}", "limit": 1000})
+    meses, d = [], ini.replace(day=1)
+    while d <= fin:
+        meses.append(f"{d:%Y%m}")
+        d = (d + timedelta(days=32)).replace(day=1)
+    for mes in meses:   # ESPN ya no acepta rangos de fechas
+        r = requests.get(base.ESPN.format(ruta), timeout=30, params={"dates": mes, "limit": 500})
         r.raise_for_status()
         for ev in r.json().get("events", []):
             if ev.get("season", {}).get("type") == 1:
@@ -35,7 +38,6 @@ def descargar(ruta):
                 local=L["home"]["team"]["displayName"], visita=L["away"]["team"]["displayName"],
                 marc={k: (int(L[k].get("score") or 0), [q.get("value", 0) for q in L[k].get("linescores", [])]) for k in L},
                 fin=st.get("completed", False), pre=st.get("state") == "pre", neutral=c.get("neutralSite", False))
-        ini = corte + timedelta(days=1)
     return sorted(juegos.values(), key=lambda j: j["fecha"])
 
 def puntos(j, lado, n):
