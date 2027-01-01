@@ -37,6 +37,7 @@ def descargar(ruta):
                 fecha=datetime.fromisoformat(ev["date"].replace("Z", "+00:00")),
                 local=L["home"]["team"]["displayName"], visita=L["away"]["team"]["displayName"],
                 marc={k: (int(L[k].get("score") or 0), [q.get("value", 0) for q in L[k].get("linescores", [])]) for k in L},
+                equipos={x["team"]["displayName"]: (x["team"].get("id"), x["team"].get("logo", "")) for x in L.values()},
                 fin=st.get("completed", False), pre=st.get("state") == "pre", neutral=c.get("neutralSite", False))
     return sorted(juegos.values(), key=lambda j: j["fecha"])
 
@@ -116,13 +117,57 @@ def forma(juegos, equipo, lado):
             res.append("G" if j["marc"][en][0] > j["marc"][otro][0] else "P")
     return " ".join(res[-5:]) or "sin datos"
 
-def contexto(liga, juegos, lesiones):
+LOGOS = {}
+
+def logo(equipo):
+    url = LOGOS.get(equipo)
+    return f'<img src="{html.escape(url)}" alt="" loading="lazy">' if url else ""
+
+def temporada(juegos, equipo):
+    """Estadísticas de la temporada actual (un parón de 60+ días la reinicia)."""
+    datos, previo = [], None
     for j in juegos:
+        if not j["fin"]:
+            continue
+        if previo and (j["fecha"] - previo).days > 60:
+            datos = []
+        previo = j["fecha"]
+        if equipo in (j["local"], j["visita"]):
+            yo, otro = ("home", "away") if j["local"] == equipo else ("away", "home")
+            datos.append((j["marc"][yo][0], j["marc"][otro][0]))
+    if not datos:
+        return "Temporada: sin datos"
+    n, g = len(datos), sum(a > b for a, b in datos)
+    favor, contra = sum(a for a, _ in datos) / n, sum(b for _, b in datos) / n
+    return f"Récord {g}-{n - g} · a favor {favor:.1f} · en contra {contra:.1f} · diferencia {favor - contra:+.1f}"
+
+def plantilla(ruta, ident):
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/teams/{ident}/roster", timeout=30)
+        r.raise_for_status()
+        atletas = []
+        for a in r.json().get("athletes", []):
+            atletas += a.get("items", [a])   # NFL y MLB agrupan por posición
+        return "".join(f"<br>{html.escape(a.get('displayName', '?'))} · {html.escape(a.get('position', {}).get('abbreviation', ''))}"
+                       for a in atletas) or "<br>sin datos"
+    except Exception:
+        return "<br>no disponible"
+
+def contexto(liga, juegos, lesiones):
+    ahora, cache = datetime.now(timezone.utc), {}
+    for j in juegos:
+        if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
+            continue
+        for eq, (ident, url) in j.get("equipos", {}).items():
+            LOGOS[eq] = url
+            if ident and eq not in cache:
+                cache[eq] = plantilla(base.LIGAS[liga]["ruta"], ident)
         texto = []
         for eq, lado, nombre in ((j["visita"], "away", "fuera"), (j["local"], "home", "en casa")):
             bajas = ", ".join(lesiones.get(eq, [])[:10]) or "sin datos"
-            texto.append(f"<p><b>{html.escape(eq)}</b><br>Últimos 5: {forma(juegos, eq, None)} · {nombre}: {forma(juegos, eq, lado)}"
-                         f"<br>Lesionados: {html.escape(bajas)}</p>")
+            texto.append(f"<p>{logo(eq)} <strong>{html.escape(eq)}</strong><br>{temporada(juegos, eq)}<br>Últimos 5: {forma(juegos, eq, None)} · {nombre}: {forma(juegos, eq, lado)}"
+                         f"<br>Lesionados: {html.escape(bajas)}</p>"
+                         f"<details><summary>Plantilla</summary><p>{cache.get(eq, '<br>sin datos')}</p></details>")
         q = quote_plus(f"{j['visita']} {j['local']}")
         texto.append(f'<p><a href="https://x.com/search?q={q}&f=live">Ver en X</a> · '
                      f'<a href="https://www.foxsports.com/{liga.lower()}">Ver en Fox Sports</a> · <a href="https://www.flashscore.com/">Ver en Flashscore</a></p>')
@@ -213,7 +258,7 @@ def tarjeta(f):
         aviso = " ⚠️ no coinciden: no confiar" if abs(f["p"] - f["mid"]) > .08 else ""
         extra = f"mercado {f['mid']:.0%} · modelo {f['p']:.0%} · precio {f['precio']:.0%}{aviso}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
-    return (f"<li><b>{f['mid']:.0%}</b> {html.escape(f['pick'])}<small>{f['liga']} · {f['tipo']} · {hora}<br>"
+    return (f"<li><b>{f['mid']:.0%}</b> {html.escape(f['pick'])}<small>{''.join(map(logo, f['partido'].split(' @ ')))}<br>{f['liga']} · {f['tipo']} · {hora}<br>"
             f"{html.escape(f['partido'])}<br>{extra}</small></li>")
 
 ESTILO = """<style>:root{color-scheme:light}
@@ -227,6 +272,7 @@ small{display:block;color:#5a6b8c;margin-top:8px;line-height:1.5}
 details{background:#dbe8ff;border-radius:16px;padding:0 14px;margin:10px 0}
 summary{font-weight:600;padding:14px 0;color:#1346d8}
 a{color:#1346d8}
+img{width:38px;height:38px;object-fit:contain;vertical-align:middle;margin-right:8px}
 nav{position:sticky;top:0;background:#eef4ff;padding:8px 0}
 input{box-sizing:border-box;width:100%;font-size:17px;padding:14px;border-radius:14px;border:2px solid #1346d8}
 button{font-size:15px;margin:8px 6px 0 0;padding:10px 14px;border-radius:20px;border:0;background:#dbe8ff;color:#1346d8;font-weight:600}
@@ -238,7 +284,7 @@ function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.
 const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function buscar(){const t=limpio(q.value.trim());
  if(t)ver('todos'); else ver('prob');
- document.querySelectorAll('#todos details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
+ document.querySelectorAll('#todos>details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
 bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver('prob');
 </script>"""
 
@@ -277,7 +323,7 @@ def pagina(filas, errores):
     todos = ""
     for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas}):
         lst = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -f["mid"])
-        todos += f"<details><summary>{partido[0]}: {html.escape(partido[2])} ({len(lst)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>"
+        todos += f"<details><summary>{''.join(map(logo, partido[2].split(' @ ')))} {partido[0]}: {html.escape(partido[2])} ({len(lst)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>"
     hoy = datetime.now(ZoneInfo("America/New_York")).strftime("%d/%m/%Y %H:%M ET")
     return (f'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Predicciones</title>{ESTILO}'
