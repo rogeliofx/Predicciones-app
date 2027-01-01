@@ -73,10 +73,11 @@ def modelo(juegos, n, cfg):
     if len(rec) < 20:
         return None
     sd = [max((sum(e[i] ** 2 for e in rec) / len(rec)) ** .5, .5) for i in (0, 1)]
-    return esperado, sd
+    return esperado, [[e[i] for e in rec] for i in (0, 1)]
 
-def mayor(x, mu, sd):  # P(valor > x), aproximación normal
-    return .5 * math.erfc((x - mu) / (sd * math.sqrt(2)))
+def mayor(x, mu, errores):  # frecuencia histórica de (esperado + error) > x
+    n = sum(mu + e > x for e in errores)
+    return (n + 1) / (len(errores) + 2)
 
 def eventos_kalshi():
     """Todos los eventos abiertos de Kalshi con sus mercados."""
@@ -170,12 +171,12 @@ def analizar(liga, cfg, juegos, eventos):
                 pick = f"{k.get('title') or e.get('title', '')} → SÍ: {k.get('yes_sub_title', '')}"
                 filas.append(dict(liga=liga, fecha=j["fecha"], partido=f"{j['visita']} @ {j['local']}",
                                   tipo=tipo, pick=pick, p=mercado if p is None else p,
-                                  precio=ask, v=v, modelo=p is not None))
+                                  precio=ask, v=v, modelo=p is not None, mid=mercado))
                 # el lado NO del mismo mercado
                 no = 1 - bid
                 if 0 < no < 1:
                     q = None if p is None else 1 - p
-                    filas.append(dict(filas[-1], pick=pick.replace("→ SÍ:", "→ NO:"), precio=no,
+                    filas.append(dict(filas[-1], pick=pick.replace("→ SÍ:", "→ NO:"), precio=no, mid=1 - mercado,
                                       p=1 - mercado if q is None else q,
                                       v=None if q is None else q - no - .07 * no * (1 - no)))
     return filas
@@ -195,33 +196,40 @@ def estimar(sufijo, k, j, nombres, modelos):
     equipo = next((eq for eq, n in nombres.items() if n.lower() in sub.lower()), None)
     mu = h - a if equipo == j["local"] else a - h
     if tipo in ("GAME", "WINNER") and equipo:
-        return mayor(0 if seg == "" else .5, mu, sm), etiqueta
+        return mayor(0 if seg == "" else .5, mu, sm if equipo == j["local"] else [-e for e in sm]), etiqueta
     if tipo == "SPREAD" and equipo and linea is not None:
-        return mayor(float(linea), mu, sm), etiqueta
+        return mayor(float(linea), mu, sm if equipo == j["local"] else [-e for e in sm]), etiqueta
     if tipo == "TOTAL" and linea is not None:
         return mayor(float(linea), h + a, st), etiqueta
     if tipo == "TEAMTOTAL" and equipo and linea is not None:
         puntos_eq = h if equipo == j["local"] else a
-        return mayor(float(linea), puntos_eq, math.hypot(sm, st) / 2), etiqueta
+        return mayor(float(linea), puntos_eq, [(t + d) / 2 for d, t in zip(sm, st)] if equipo == j["local"] else [(t - d) / 2 for d, t in zip(sm, st)]), etiqueta
     return None, sufijo
 
 def tarjeta(f):
     hora = f["fecha"].astimezone(ZoneInfo("America/New_York")).strftime("%d/%m %H:%M ET")
-    extra = f"precio {f['precio']:.0%} · solo dato del mercado, sin modelo"
-    if f["v"] is not None:
-        aviso = " ⚠️ revisar lesiones" if f["v"] > .12 else ""
-        extra = f"precio {f['precio']:.0%} · ventaja {f['v']:+.1%}{aviso}"
-    return (f"<li><b>{f['p']:.0%}</b> {html.escape(f['pick'])}<small>{f['liga']} · {f['tipo']} · {hora}<br>"
+    extra = f"precio {f['precio']:.0%} · sin modelo"
+    if f["modelo"]:
+        aviso = " ⚠️ no coinciden: no confiar" if abs(f["p"] - f["mid"]) > .08 else ""
+        extra = f"mercado {f['mid']:.0%} · modelo {f['p']:.0%} · precio {f['precio']:.0%}{aviso}"
+    return (f"<li><b>{f['mid']:.0%}</b> {html.escape(f['pick'])}<small>{f['liga']} · {f['tipo']} · {hora}<br>"
             f"{html.escape(f['partido'])}<br>{extra}</small></li>")
 
 def pagina(filas, errores):
     def bloque(t, lst):
         return f"<h2>{t}</h2><ul>{''.join(map(tarjeta, lst)) or '<li>Nada hoy</li>'}</ul>"
     rango = [f for f in filas if .2 <= f["precio"] <= .85]  # evita líneas obvias
-    con = [f for f in rango if f["modelo"]]
-    cuerpo = bloque("Más probables (modelo)", sorted(con, key=lambda f: -f["p"])[:10])
-    cuerpo += bloque("Mejor valor", sorted((f for f in con if f["v"] >= .04), key=lambda f: -f["v"])[:10])
-    cuerpo += bloque("Props y otros (según el mercado)", sorted((f for f in rango if not f["modelo"]), key=lambda f: -f["p"])[:10])
+    con = [f for f in rango if f["modelo"] and abs(f["p"] - f["mid"]) <= .08]
+    cuerpo = "<p>El número grande es la probabilidad según el mercado. El modelo aún no está validado.</p>"
+    ganan = {}
+    for f in filas:
+        if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]:
+            k = (f["fecha"], f["partido"])
+            if k not in ganan or f["mid"] > ganan[k]["mid"]:
+                ganan[k] = f
+    cuerpo += bloque("Quién gana cada partido (favorito)", [ganan[k] for k in sorted(ganan)])
+    cuerpo += bloque("Más probables (mercado y modelo coinciden)", sorted(con, key=lambda f: -f["mid"])[:15])
+    cuerpo += bloque("Props y otros (según el mercado)", sorted((f for f in rango if not f["modelo"]), key=lambda f: -f["mid"])[:10])
     for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas}):
         todo = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -f["p"])
         cuerpo += f"<details><summary>{partido[0]}: {html.escape(partido[2])} ({len(todo)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, todo))}</ul></details>"
