@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Genera docs/index.html con probabilidades NFL, NBA y MLB. Requiere predictor_deportivo.py."""
-import html, math, os, re, time
+import html, json, math, os, re, time
 from datetime import datetime, timedelta, timezone, date
 from zoneinfo import ZoneInfo
 from urllib.parse import quote_plus
 import requests
 import predictor_deportivo as base
+import estudio
+import poly
 
 # segmento -> (primer período, último); None = partido completo
 Q = {"": None, "1Q": (0, 1), "2Q": (1, 2), "3Q": (2, 3), "4Q": (3, 4), "1H": (0, 2), "2H": (2, 4)}
@@ -33,7 +35,7 @@ def descargar(ruta):
             c = ev["competitions"][0]
             L = {x["homeAway"]: x for x in c["competitors"]}
             st = c["status"]["type"]
-            juegos[ev["id"]] = dict(
+            juegos[ev["id"]] = dict(id=ev["id"],
                 fecha=datetime.fromisoformat(ev["date"].replace("Z", "+00:00")),
                 local=L["home"]["team"]["displayName"], visita=L["away"]["team"]["displayName"],
                 marc={k: (int(L[k].get("score") or 0), [q.get("value", 0) for q in L[k].get("linescores", [])]) for k in L},
@@ -153,6 +155,33 @@ def plantilla(ruta, ident):
     except Exception:
         return "<br>no disponible"
 
+def detalles(ruta, ident):
+    """Datos extra del partido. Cada bloque se omite si ESPN no lo trae."""
+    try:
+        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/summary", params={"event": ident}, timeout=30)
+        r.raise_for_status()
+        d = r.json()
+    except Exception:
+        return ""
+    e, partes = html.escape, []
+    def bloque(titulo, fn):
+        try:
+            lineas = [e(str(x)) for x in fn() if x]
+            if lineas:
+                partes.append(f"<p><strong>{titulo}</strong><br>" + "<br>".join(lineas) + "</p>")
+        except Exception:
+            pass
+    info = d.get("gameInfo") or {}
+    bloque("Estadio y clima", lambda: [info.get("venue", {}).get("fullName"),
+        f"Temperatura: {info['weather']['temperature']}°F" if info.get("weather", {}).get("temperature") is not None else None])
+    bloque("Líneas de casas de apuestas", lambda: [f"{o.get('provider', {}).get('name', '')}: {o.get('details', '')} · total {o.get('overUnder', '?')}" for o in d.get("pickcenter", [])[:3]])
+    bloque("Pronóstico de ESPN", lambda: [f"{n}: {d['predictor'][k]['gameProjection']}%" for k, n in (("homeTeam", "Local"), ("awayTeam", "Visitante"))])
+    bloque("Serie de la temporada", lambda: [x.get("summary") for x in d.get("seasonseries", [])])
+    bloque("Líderes", lambda: [f"{t['team']['displayName']} · {c['displayName']}: {c['leaders'][0]['athlete']['displayName']} ({c['leaders'][0]['displayValue']})"
+        for t in d.get("leaders", []) for c in t.get("leaders", []) if c.get("leaders")])
+    bloque("TV", lambda: [b.get("media", {}).get("shortName") for b in d.get("broadcasts", [])])
+    return "".join(partes)
+
 def contexto(liga, juegos, lesiones):
     ahora, cache = datetime.now(timezone.utc), {}
     for j in juegos:
@@ -168,6 +197,7 @@ def contexto(liga, juegos, lesiones):
             texto.append(f"<p>{logo(eq)} <strong>{html.escape(eq)}</strong><br>{temporada(juegos, eq)}<br>Últimos 5: {forma(juegos, eq, None)} · {nombre}: {forma(juegos, eq, lado)}"
                          f"<br>Lesionados: {html.escape(bajas)}</p>"
                          f"<details><summary>Plantilla</summary><p>{cache.get(eq, '<br>sin datos')}</p></details>")
+        texto.append(detalles(base.LIGAS[liga]["ruta"], j.get("id")))
         q = quote_plus(f"{j['visita']} {j['local']}")
         texto.append(f'<p><a href="https://x.com/search?q={q}&f=live">Ver en X</a> · '
                      f'<a href="https://www.foxsports.com/{liga.lower()}">Ver en Fox Sports</a> · <a href="https://www.flashscore.com/">Ver en Flashscore</a></p>')
@@ -252,7 +282,7 @@ def estimar(sufijo, k, j, nombres, modelos):
     return None, sufijo
 
 def tarjeta(f):
-    hora = f["fecha"].astimezone(ZoneInfo("America/New_York")).strftime("%d/%m %H:%M ET")
+    hora = f["fecha"].astimezone(ZoneInfo("America/Chicago")).strftime("%d/%m %H:%M (Fargo)")
     extra = f"precio {f['precio']:.0%} · sin modelo"
     if f["modelo"]:
         aviso = " ⚠️ no coinciden: no confiar" if abs(f["p"] - f["mid"]) > .08 else ""
@@ -324,18 +354,176 @@ def pagina(filas, errores):
     for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas}):
         lst = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -f["mid"])
         todos += f"<details><summary>{''.join(map(logo, partido[2].split(' @ ')))} {partido[0]}: {html.escape(partido[2])} ({len(lst)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>"
-    hoy = datetime.now(ZoneInfo("America/New_York")).strftime("%d/%m/%Y %H:%M ET")
+    hoy = datetime.now(ZoneInfo("America/Chicago")).strftime("%d/%m/%Y %H:%M (Fargo)")
     return (f'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Predicciones</title>{ESTILO}'
             f'<h1>Predicciones</h1><p>Actualizado {hoy}. El número grande es la probabilidad según el mercado. No hay garantías.</p>'
-            f'<p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
-            '<button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
-            '<button data-s="combo">Combos</button><button data-s="todos">Partidos</button></nav>'
+            f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
+            '<button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
+            '<button data-s="combo">Combos</button><button data-s="todos">Partidos</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
             f'<section id="prob">{prob}</section><section id="gana">{gana}</section>'
-            f'<section id="combo">{combo}</section><section id="todos">{todos}</section>{GUION}</html>')
+            f'<section id="poly">{INFO.get("poly", "")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section><section id="todos">{todos}</section>{GUION}</html>')
+
+def registro(filas, jugados, ruta="docs/historial.json"):
+    """Guarda el favorito de cada partido antes de jugarse y luego anota si acertó."""
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            h = json.load(fh)
+    except FileNotFoundError:
+        h = {}
+    for f in filas:   # solo hay partidos que no han empezado
+        if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"] and f["mid"] > .5:
+            visita, local = f["partido"].split(" @ ")
+            equipo = next((t for t in (local, visita) if base.coincide(f["pick"].split("SÍ: ")[-1], t)), None)
+            if equipo:
+                h[f"{f['partido']}|{f['fecha'].isoformat()}"] = dict(equipo=equipo, mid=f["mid"], ok=None)
+    for j in jugados:
+        x = h.get(f"{j['visita']} @ {j['local']}|{j['fecha'].isoformat()}")
+        a, b = j["marc"]["home"][0], j["marc"]["away"][0]
+        if x and j["fin"] and a != b:
+            x["ok"] = x["equipo"] == (j["local"] if a > b else j["visita"])
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(h, fh, ensure_ascii=False)
+    r = [x for x in h.values() if x["ok"] is not None]
+    if not r:
+        return f"<ul><li>Registrando {len(h)} favoritos. Los resultados aparecerán cuando terminen los partidos.</li></ul>"
+    ok, esperado = sum(x["ok"] for x in r), sum(x["mid"] for x in r)
+    return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok} de {len(r)} · "
+            f"según los precios se esperaban {esperado:.1f}<br>Con menos de 100 partidos, la diferencia puede ser suerte.</small></li></ul>")
+
+def valor_y_calibracion(liga, juegos, filas):
+    """Elo independiente del mercado: mide su calibración y busca valor en mercados de ganador."""
+    cfg = base.LIGAS[liga]
+    conv = [dict(j, terminado=j["fin"], pl=j["marc"]["home"][0], pv=j["marc"]["away"][0]) for j in juegos]
+    elo, hist = base.entrenar(conv, cfg)
+    prueba = hist[len(hist) // 3:]
+    if len(prueba) < 100:
+        return [], f"<p>{liga}: datos insuficientes. NO BET.</p>"
+    n = len(prueba)
+    brier = sum((p - g) ** 2 for p, g in prueba) / n
+    logloss = -sum(math.log(max(p if g else 1 - p, 1e-6)) for p, g in prueba) / n
+    ece, tabla = 0, ""
+    for i in range(10):
+        grupo = [(p, g) for p, g in prueba if min(int(p * 10), 9) == i]
+        if grupo:
+            pm, real = sum(p for p, _ in grupo) / len(grupo), sum(g for _, g in grupo) / len(grupo)
+            ece += abs(pm - real) * len(grupo) / n
+            tabla += f"<br>Predijo {pm:.0%} → ocurrió {real:.0%} ({len(grupo)} partidos)"
+    info = (f"<ul><li><strong>{liga}: calibración del modelo (equipo local)</strong><small>Brier {brier:.3f} (0.250 = azar) · "
+            f"log loss {logloss:.3f} · error de calibración {ece:.1%}{tabla}</small></li></ul>")
+    ops = []
+    if brier >= .25 or ece > .06:
+        return ops, info + f"<p>{liga}: el modelo no pasa el control de calidad. NO BET.</p>"
+    por_partido = {(j["fecha"], f"{j['visita']} @ {j['local']}"): j for j in conv}
+    for f in filas:
+        j = por_partido.get((f["fecha"], f["partido"]))
+        if not (j and f["liga"] == liga and f["modelo"] and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]):
+            continue
+        pl = base.prob_local(elo, j, cfg)
+        nombre = f["pick"].split("SÍ: ")[-1]
+        equipo = next((t for t in (j["local"], j["visita"]) if base.coincide(nombre, t)), None)
+        if not equipo:
+            continue
+        p = pl if equipo == j["local"] else 1 - pl
+        costo = f["precio"] + .07 * f["precio"] * (1 - f["precio"])
+        edge = p - costo
+        # exige ventaja, acuerdo entre modelos y que no sea una diferencia sospechosa
+        if edge >= .02 and abs(p - f["p"]) <= .08 and p - f["mid"] <= .12:
+            ops.append(dict(f, equipo=equipo, ia=p, otro=f["p"], edge=edge, costo=costo))
+    return ops, info
+
+def tarjeta_valor(o):
+    nivel = "moderada" if o["edge"] < .05 else "interesante" if o["edge"] < .08 else "alta (revisa lesiones)"
+    return (f"<li><b>+{o['edge'] * 100:.1f}</b>{logo(o['equipo'])}{html.escape(o['equipo'])}<small>{o['liga']} · {html.escape(o['partido'])}"
+            f"<br>Pinnacle {o['ia']:.0%} (modelo propio {o['otro']:.0%}) · precio ASK {o['precio']:.0%} · ventaja {nivel}"
+            f"<br>Cuota de Pinnacle de hace {o.get('edad', 0):.0f} h<br>Valor esperado por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .04:.0%}"
+            f"<br>Probabilidad mínima para no perder: {o['costo']:.0%} · perderías {1 - o['ia']:.0%} de las veces</small></li>")
+
+def papel(ops, jugados, ruta="docs/papel.json"):
+    """Compra simulada de $100 en cada oportunidad, al primer precio visto."""
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            h = json.load(fh)
+    except FileNotFoundError:
+        h = {}
+    for o in ops:
+        h.setdefault(f"{o['partido']}|{o['fecha'].isoformat()}", dict(equipo=o["equipo"], costo=o["costo"], ia=o["ia"], ganancia=None))
+    for j in jugados:
+        x = h.get(f"{j['visita']} @ {j['local']}|{j['fecha'].isoformat()}")
+        a, b = j["marc"]["home"][0], j["marc"]["away"][0]
+        if x and j["fin"] and a != b:
+            gano = x["equipo"] == (j["local"] if a > b else j["visita"])
+            x["ganancia"] = 100 * (1 - x["costo"]) / x["costo"] if gano else -100
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(h, fh, ensure_ascii=False)
+    r = [x["ganancia"] for x in h.values() if x["ganancia"] is not None]
+    if not r:
+        return f"<ul><li>Operaciones simuladas abiertas: {len(h)}. Aún sin resultados.</li></ul>"
+    return (f"<ul><li><strong>Operaciones simuladas</strong><small>{len(r)} cerradas · ganadas {sum(g > 0 for g in r)} · "
+            f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.</small></li></ul>")
+
+DEPORTE = {"NFL": "americanfootball_nfl", "NBA": "basketball_nba", "MLB": "baseball_mlb"}
+
+def cuotas_pinnacle(liga, clave, ruta="docs/cuotas.json"):
+    """Pide cuotas como máximo cada 6 horas para no agotar el plan gratis."""
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            cache = json.load(fh)
+    except FileNotFoundError:
+        cache = {}
+    x = cache.get(liga)
+    if x and time.time() - x["hora"] < 5.8 * 3600:
+        return x["eventos"], (time.time() - x["hora"]) / 3600
+    r = requests.get(f"https://api.the-odds-api.com/v4/sports/{DEPORTE[liga]}/odds", timeout=30,
+                     params={"apiKey": clave, "bookmakers": "pinnacle", "markets": "h2h", "oddsFormat": "decimal"})
+    r.raise_for_status()
+    cache[liga] = dict(hora=time.time(), eventos=r.json())
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(cache, fh)
+    return cache[liga]["eventos"], 0
+
+def comparar(liga, juegos, filas):
+    """Compara el precio de Kalshi con la probabilidad de Pinnacle sin margen."""
+    clave = os.environ.get("ODDS_API_KEY")
+    if not clave:
+        return [], "Falta configurar ODDS_API_KEY: sin comparación con Pinnacle."
+    ahora = datetime.now(timezone.utc)
+    if not any(j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3) for j in juegos):
+        return [], None   # no gastar créditos sin partidos
+    try:
+        eventos, edad = cuotas_pinnacle(liga, clave)
+    except Exception as e:   # no mostrar la URL: contiene la clave
+        return [], f"{liga}: no se pudieron leer las cuotas ({type(e).__name__})."
+    norma = lambda n: n.replace("Los Angeles Clippers", "LA Clippers")
+    ops = []
+    for ev in eventos:
+        inicio = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
+        if inicio <= ahora:
+            continue   # cuotas en vivo no comparables
+        try:
+            cuotas = {norma(o["name"]): 1 / o["price"] for o in ev["bookmakers"][0]["markets"][0]["outcomes"]}
+        except (IndexError, KeyError):
+            continue
+        for f in filas:
+            if not (f["liga"] == liga and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]
+                    and f["partido"] == f"{norma(ev['away_team'])} @ {norma(ev['home_team'])}"
+                    and abs((f["fecha"] - inicio).total_seconds()) < 43200 and len(cuotas) == 2):
+                continue
+            equipo = next((t for t in cuotas if base.coincide(f["pick"].split("SÍ: ")[-1], t)), None)
+            if not equipo:
+                continue
+            p = cuotas[equipo] / sum(cuotas.values())
+            costo = f["precio"] + .07 * f["precio"] * (1 - f["precio"])
+            if .02 <= p - costo <= .15:
+                ops.append(dict(f, equipo=equipo, ia=p, otro=f["p"], edge=p - costo, costo=costo, edad=edad))
+    return ops, None
 
 def main():
-    filas, errores = [], []
+    filas, errores, jugados, ops, calidad = [], [], [], [], []
+    por_liga = {}
     try:
         eventos = eventos_kalshi()
     except requests.RequestException as e:
@@ -349,8 +537,35 @@ def main():
             except Exception:
                 lesiones = {}; errores.append(f"{liga}: sin lista de lesionados")
             contexto(liga, juegos, lesiones)
+            jugados += juegos
+            por_liga[liga] = juegos
+            o, c = valor_y_calibracion(liga, juegos, filas)
+            o, aviso = comparar(liga, juegos, filas)
+            ops += o
+            if aviso:
+                errores.append(aviso)
+            calidad.append(c)
         except Exception as e:
             errores.append(f"{liga}: error {e}")
+    INFO["historial"] = registro(filas, jugados)
+    tarjetas = "".join(map(tarjeta_valor, sorted(ops, key=lambda o: -o["edge"] / o["costo"])))
+    INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Precio de Kalshi por debajo de Pinnacle. Confirma que siga así antes de operar; usa primero la simulación.</p>"
+                     f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
+    INFO["calidad"] = papel(ops, jugados, "docs/papel_pinnacle.json") + "".join(calidad)
+    datos, avisos = estudio.actualizar(por_liga)
+    errores += avisos
+    validas, tabla = estudio.analizar(datos)
+    hist = [f for f in filas if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]
+            and (f["liga"], min(int(f["precio"] * 10), 9)) in validas]
+    INFO["kalshi"] = (f"<h2>Ventaja histórica en Kalshi</h2><p>{len(datos)} mercados reales estudiados. "
+                      "Solo cuentan franjas con 200+ casos, ganancia antigua y reciente.</p>"
+                      f"<ul>{''.join(map(tarjeta, hist)) or '<li>NO BET: ninguna ventaja demostrada hoy</li>'}</ul><ul>{tabla}</ul>")
+    texto, avisos = poly.comparar(filas, jugados)
+    errores += avisos
+    INFO["poly"] = "<h2>Kalshi vs Polymarket</h2><p>Precios de Polymarket internacional, no de Polymarket US.</p>" + texto
+    mejor = max(ops, key=lambda o: o["edge"], default=None)
+    INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
+                       if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")
     os.makedirs("docs", exist_ok=True)
     with open("docs/index.html", "w", encoding="utf-8") as fh:
         fh.write(pagina(filas, errores))
