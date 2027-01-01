@@ -436,8 +436,8 @@ def valor_y_calibracion(liga, juegos, filas):
 def tarjeta_valor(o):
     nivel = "moderada" if o["edge"] < .05 else "interesante" if o["edge"] < .08 else "alta (revisa lesiones)"
     return (f"<li><b>+{o['edge'] * 100:.1f}</b>{logo(o['equipo'])}{html.escape(o['equipo'])}<small>{o['liga']} · {html.escape(o['partido'])}"
-            f"<br>Pinnacle {o['ia']:.0%} (modelo propio {o['otro']:.0%}) · precio ASK {o['precio']:.0%} · ventaja {nivel}"
-            f"<br>Cuota de Pinnacle de hace {o.get('edad', 0):.0f} h<br>Valor esperado por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .04:.0%}"
+            f"<br>Modelo {o['ia']:.0%} (segundo modelo {o['otro']:.0%}) · precio ASK {o['precio']:.0%} · ventaja {nivel}"
+            f"<br>Valor esperado por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .04:.0%}"
             f"<br>Probabilidad mínima para no perder: {o['costo']:.0%} · perderías {1 - o['ia']:.0%} de las veces</small></li>")
 
 def papel(ops, jugados, ruta="docs/papel.json"):
@@ -464,63 +464,6 @@ def papel(ops, jugados, ruta="docs/papel.json"):
     return (f"<ul><li><strong>Operaciones simuladas</strong><small>{len(r)} cerradas · ganadas {sum(g > 0 for g in r)} · "
             f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.</small></li></ul>")
 
-DEPORTE = {"NFL": "americanfootball_nfl", "NBA": "basketball_nba", "MLB": "baseball_mlb"}
-
-def cuotas_pinnacle(liga, clave, ruta="docs/cuotas.json"):
-    """Pide cuotas como máximo cada 6 horas para no agotar el plan gratis."""
-    try:
-        with open(ruta, encoding="utf-8") as fh:
-            cache = json.load(fh)
-    except FileNotFoundError:
-        cache = {}
-    x = cache.get(liga)
-    if x and time.time() - x["hora"] < 5.8 * 3600:
-        return x["eventos"], (time.time() - x["hora"]) / 3600
-    r = requests.get(f"https://api.the-odds-api.com/v4/sports/{DEPORTE[liga]}/odds", timeout=30,
-                     params={"apiKey": clave, "bookmakers": "pinnacle", "markets": "h2h", "oddsFormat": "decimal"})
-    r.raise_for_status()
-    cache[liga] = dict(hora=time.time(), eventos=r.json())
-    os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    with open(ruta, "w", encoding="utf-8") as fh:
-        json.dump(cache, fh)
-    return cache[liga]["eventos"], 0
-
-def comparar(liga, juegos, filas):
-    """Compara el precio de Kalshi con la probabilidad de Pinnacle sin margen."""
-    clave = os.environ.get("ODDS_API_KEY")
-    if not clave:
-        return [], "Falta configurar ODDS_API_KEY: sin comparación con Pinnacle."
-    ahora = datetime.now(timezone.utc)
-    if not any(j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3) for j in juegos):
-        return [], None   # no gastar créditos sin partidos
-    try:
-        eventos, edad = cuotas_pinnacle(liga, clave)
-    except Exception as e:   # no mostrar la URL: contiene la clave
-        return [], f"{liga}: no se pudieron leer las cuotas ({type(e).__name__})."
-    norma = lambda n: n.replace("Los Angeles Clippers", "LA Clippers")
-    ops = []
-    for ev in eventos:
-        inicio = datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00"))
-        if inicio <= ahora:
-            continue   # cuotas en vivo no comparables
-        try:
-            cuotas = {norma(o["name"]): 1 / o["price"] for o in ev["bookmakers"][0]["markets"][0]["outcomes"]}
-        except (IndexError, KeyError):
-            continue
-        for f in filas:
-            if not (f["liga"] == liga and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]
-                    and f["partido"] == f"{norma(ev['away_team'])} @ {norma(ev['home_team'])}"
-                    and abs((f["fecha"] - inicio).total_seconds()) < 43200 and len(cuotas) == 2):
-                continue
-            equipo = next((t for t in cuotas if base.coincide(f["pick"].split("SÍ: ")[-1], t)), None)
-            if not equipo:
-                continue
-            p = cuotas[equipo] / sum(cuotas.values())
-            costo = f["precio"] + .07 * f["precio"] * (1 - f["precio"])
-            if .02 <= p - costo <= .15:
-                ops.append(dict(f, equipo=equipo, ia=p, otro=f["p"], edge=p - costo, costo=costo, edad=edad))
-    return ops, None
-
 def main():
     filas, errores, jugados, ops, calidad = [], [], [], [], []
     por_liga = {}
@@ -540,18 +483,15 @@ def main():
             jugados += juegos
             por_liga[liga] = juegos
             o, c = valor_y_calibracion(liga, juegos, filas)
-            o, aviso = comparar(liga, juegos, filas)
             ops += o
-            if aviso:
-                errores.append(aviso)
             calidad.append(c)
         except Exception as e:
             errores.append(f"{liga}: error {e}")
     INFO["historial"] = registro(filas, jugados)
     tarjetas = "".join(map(tarjeta_valor, sorted(ops, key=lambda o: -o["edge"] / o["costo"])))
-    INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Precio de Kalshi por debajo de Pinnacle. Confirma que siga así antes de operar; usa primero la simulación.</p>"
+    INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Estimaciones del modelo, sin demostrar con dinero. Úsalas primero en simulación.</p>"
                      f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
-    INFO["calidad"] = papel(ops, jugados, "docs/papel_pinnacle.json") + "".join(calidad)
+    INFO["calidad"] = papel(ops, jugados, "docs/papel.json") + "".join(calidad)
     datos, avisos = estudio.actualizar(por_liga)
     errores += avisos
     validas, tabla = estudio.analizar(datos)
@@ -563,9 +503,6 @@ def main():
     texto, avisos = poly.comparar(filas, jugados)
     errores += avisos
     INFO["poly"] = "<h2>Kalshi vs Polymarket</h2><p>Precios de Polymarket internacional, no de Polymarket US.</p>" + texto
-    mejor = max(ops, key=lambda o: o["edge"], default=None)
-    INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
-                       if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")
     os.makedirs("docs", exist_ok=True)
     with open("docs/index.html", "w", encoding="utf-8") as fh:
         fh.write(pagina(filas, errores))
