@@ -212,36 +212,81 @@ def tarjeta(f):
     if f["modelo"]:
         aviso = " ⚠️ no coinciden: no confiar" if abs(f["p"] - f["mid"]) > .08 else ""
         extra = f"mercado {f['mid']:.0%} · modelo {f['p']:.0%} · precio {f['precio']:.0%}{aviso}"
+    extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
     return (f"<li><b>{f['mid']:.0%}</b> {html.escape(f['pick'])}<small>{f['liga']} · {f['tipo']} · {hora}<br>"
             f"{html.escape(f['partido'])}<br>{extra}</small></li>")
+
+ESTILO = """<style>:root{color-scheme:light}
+body{font:17px -apple-system,sans-serif;max-width:760px;margin:auto;padding:16px;background:#eef4ff;color:#0f1f3d}
+h1{background:linear-gradient(135deg,#1346d8,#12b5cb);color:#fff;padding:24px;border-radius:20px;margin:0 0 12px}
+h2{color:#1346d8;margin-top:28px}
+ul{list-style:none;padding:0}
+li{background:#fff;border-radius:16px;padding:14px;margin:10px 0;box-shadow:0 2px 10px #1346d81f;border-left:6px solid #1346d8}
+b{display:inline-block;font-size:1.3em;margin-right:10px;padding:4px 12px;border-radius:10px;background:#e3edff;color:#1346d8}
+small{display:block;color:#5a6b8c;margin-top:8px;line-height:1.5}
+details{background:#dbe8ff;border-radius:16px;padding:0 14px;margin:10px 0}
+summary{font-weight:600;padding:14px 0;color:#1346d8}
+a{color:#1346d8}
+nav{position:sticky;top:0;background:#eef4ff;padding:8px 0}
+input{box-sizing:border-box;width:100%;font-size:17px;padding:14px;border-radius:14px;border:2px solid #1346d8}
+button{font-size:15px;margin:8px 6px 0 0;padding:10px 14px;border-radius:20px;border:0;background:#dbe8ff;color:#1346d8;font-weight:600}
+button.on{background:#1346d8;color:#fff}
+</style>"""
+GUION = """<script>
+const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button')], q=document.getElementById('q');
+function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.toggle('on',b.dataset.s===id))}
+const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function buscar(){const t=limpio(q.value.trim());
+ if(t)ver('todos'); else ver('prob');
+ document.querySelectorAll('#todos details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
+bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver('prob');
+</script>"""
+
+def pago(precio):  # ganancia neta por cada $100, con comisión estimada
+    costo = precio + .07 * precio * (1 - precio)
+    return 100 * (1 - costo) / costo
+
+def combos(favoritos):
+    mejores = sorted(favoritos, key=lambda f: -f["mid"])
+    salida = []
+    for legs in (mejores[:2], mejores[:3], mejores[3:6]):
+        if len(legs) < 2:
+            continue
+        prob, precio = math.prod(f["mid"] for f in legs), math.prod(f["precio"] for f in legs)
+        lista = "".join(f"<br>• {html.escape(f['pick'].split(': ')[-1])} ({f['mid']:.0%}) · {html.escape(f['partido'])}" for f in legs)
+        salida.append(f"<li><b>{prob:.0%}</b>Combo de {len(legs)}<small>{lista}<br>Pasan todos: {prob:.0%} · falla alguno: {1 - prob:.0%}"
+                      f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (antes de comisiones; confirma el precio real en Kalshi)</small></li>")
+    return "".join(salida) or "<li>No hay suficientes favoritos fiables hoy</li>"
 
 def pagina(filas, errores):
     def bloque(t, lst):
         return f"<h2>{t}</h2><ul>{''.join(map(tarjeta, lst)) or '<li>Nada hoy</li>'}</ul>"
-    rango = [f for f in filas if .2 <= f["precio"] <= .85]  # evita líneas obvias
-    con = [f for f in rango if f["modelo"] and abs(f["p"] - f["mid"]) <= .08]
-    cuerpo = "<p>El número grande es la probabilidad según el mercado. El modelo aún no está validado.</p>"
     ganan = {}
     for f in filas:
         if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]:
             k = (f["fecha"], f["partido"])
             if k not in ganan or f["mid"] > ganan[k]["mid"]:
                 ganan[k] = f
-    cuerpo += bloque("Quién gana cada partido (favorito)", [ganan[k] for k in sorted(ganan)])
-    cuerpo += bloque("Más probables (mercado y modelo coinciden)", sorted(con, key=lambda f: -f["mid"])[:15])
-    cuerpo += bloque("Props y otros (según el mercado)", sorted((f for f in rango if not f["modelo"]), key=lambda f: -f["mid"])[:10])
+    fiables = [f for f in filas if f["modelo"] and abs(f["p"] - f["mid"]) <= .08 and .2 <= f["precio"] <= .85]
+    prob = bloque("Quién gana cada partido", [ganan[k] for k in sorted(ganan)])
+    prob += bloque("Más probables (mercado y modelo coinciden)", sorted(fiables, key=lambda f: -f["mid"])[:15])
+    gana = "<p>Más ganancia significa más riesgo: mira siempre el porcentaje.</p>"
+    gana += bloque("Mayor pago entre opciones de 40% o más", sorted((f for f in fiables if f["mid"] >= .4), key=lambda f: f["precio"])[:15])
+    combo = "<p>Cada partido extra baja la probabilidad. Los combos suelen costar más de lo que valen.</p>"
+    combo += f"<ul>{combos([f for f in ganan.values() if f['modelo'] and abs(f['p'] - f['mid']) <= .08])}</ul>"
+    todos = ""
     for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas}):
-        todo = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -f["p"])
-        cuerpo += f"<details><summary>{partido[0]}: {html.escape(partido[2])} ({len(todo)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, todo))}</ul></details>"
+        lst = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -f["mid"])
+        todos += f"<details><summary>{partido[0]}: {html.escape(partido[2])} ({len(lst)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>"
     hoy = datetime.now(ZoneInfo("America/New_York")).strftime("%d/%m/%Y %H:%M ET")
-    return f"""<!doctype html><html lang="es"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="apple-mobile-web-app-capable" content="yes"><title>Predicciones</title>
-<style>:root{{color-scheme:light dark}}body{{font:17px -apple-system,sans-serif;max-width:700px;margin:auto;padding:16px}}
-ul{{list-style:none;padding:0}}li{{border:1px solid #8885;border-radius:12px;padding:12px;margin:8px 0}}
-b{{font-size:1.4em;margin-right:8px}}small{{display:block;opacity:.7}}summary{{font-size:1.2em;padding:12px 0}}</style>
-<h1>Predicciones</h1><p>Actualizado {hoy}. Estimaciones de un modelo, no garantías.</p>
-<p>{html.escape(' | '.join(errores))}</p>{cuerpo}</html>"""
+    return (f'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Predicciones</title>{ESTILO}'
+            f'<h1>Predicciones</h1><p>Actualizado {hoy}. El número grande es la probabilidad según el mercado. No hay garantías.</p>'
+            f'<p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
+            '<button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
+            '<button data-s="combo">Combos</button><button data-s="todos">Partidos</button></nav>'
+            f'<section id="prob">{prob}</section><section id="gana">{gana}</section>'
+            f'<section id="combo">{combo}</section><section id="todos">{todos}</section>{GUION}</html>')
 
 def main():
     filas, errores = [], []
