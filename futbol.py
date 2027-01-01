@@ -1,0 +1,231 @@
+"""Fútbol europeo: resultados de ESPN, modelo de goles (Poisson) y mercados de Kalshi."""
+import html, json, math, os, unicodedata
+from datetime import date, datetime, timedelta, timezone
+import requests
+
+LIGAS = """eng.1 eng.2 eng.fa eng.league_cup esp.1 esp.2 esp.copa_del_rey ita.1 ita.2 ita.coppa_italia
+ger.1 ger.2 ger.dfb_pokal fra.1 fra.2 fra.coupe_de_france ned.1 por.1 bel.1 tur.1 sco.1 aut.1 gre.1
+den.1 sui.1 uefa.champions uefa.europa uefa.europa.conf uefa.super_cup uefa.nations uefa.euro uefa.euroq
+eng.charity esp.super_cup ita.super_cup ger.super_cup fra.super_cup""".split()
+ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer/{}/scoreboard"
+RUTA = "docs/futbol2.json"
+ALIAS = {"man city": "manchester city", "man united": "manchester united", "man utd": "manchester united",
+         "psg": "paris saint-germain", "inter": "internazionale", "spurs": "tottenham", "wolves": "wolverhampton"}
+
+def limpio(t):
+    t = unicodedata.normalize("NFD", t.lower())
+    return "".join(c for c in t if not unicodedata.combining(c)).strip()
+
+def coincide(kalshi, espn):
+    k, e = ALIAS.get(limpio(kalshi), limpio(kalshi)), limpio(espn).split()
+    return bool(k) and all(any(w.startswith(p) for w in e) for p in k.split())
+
+def leer(liga, mes):
+    r = requests.get(ESPN.format(liga), params={"dates": mes, "limit": 500}, timeout=30)
+    r.raise_for_status()
+    salida = {}
+    for ev in r.json().get("events", []):
+        c = ev["competitions"][0]
+        L = {x["homeAway"]: x for x in c["competitors"]}
+        st = c["status"]["type"]
+        # en eliminatorias se cuentan solo los 90 minutos
+        def goles(x):
+            q = x.get("linescores") or []
+            return int(sum(p.get("value", 0) for p in q[:2])) if len(q) > 2 else int(x.get("score") or 0)
+        def corners(x):
+            return next((int(float(t["displayValue"])) for t in x.get("statistics", []) if t.get("name") == "wonCorners"), None)
+        salida[ev["id"]] = [ev["date"], L["home"]["team"]["displayName"], L["away"]["team"]["displayName"],
+                            goles(L["home"]), goles(L["away"]), st.get("completed", False), st.get("state") == "pre",
+                            L["home"]["team"].get("logo", ""), L["away"]["team"].get("logo", ""), liga,
+                            L["home"]["team"].get("id"), L["away"]["team"].get("id"), corners(L["home"]), corners(L["away"]),
+                            c.get("venue", {}).get("address", {}).get("city")]
+    return salida
+
+def descargar(errores):
+    try:
+        with open(RUTA, encoding="utf-8") as fh:
+            cache = json.load(fh)
+    except FileNotFoundError:
+        cache = {"meses": [], "juegos": {}}
+    hoy, d, meses = date.today(), (date.today() - timedelta(days=730)).replace(day=1), []
+    while d <= hoy + timedelta(days=4):
+        meses.append(f"{d:%Y%m}")
+        d = (d + timedelta(days=32)).replace(day=1)
+    fallos = set()
+    for liga in LIGAS:
+        for mes in meses:
+            clave = f"{liga}:{mes}"
+            if clave in cache["meses"]:
+                continue
+            try:
+                cache["juegos"].update(leer(liga, mes))
+                if mes < f"{hoy - timedelta(days=40):%Y%m}":
+                    cache["meses"].append(clave)
+            except Exception:
+                fallos.add(liga)
+    if fallos:
+        errores.append("Fútbol sin datos completos: " + ", ".join(sorted(fallos)))
+    os.makedirs("docs", exist_ok=True)
+    with open(RUTA, "w", encoding="utf-8") as fh:
+        json.dump(cache, fh)
+    js = [dict(fecha=datetime.fromisoformat(x[0].replace("Z", "+00:00")), local=x[1], visita=x[2], fin=x[5], pre=x[6],
+               marc={"home": (x[3], []), "away": (x[4], [])}, logos=(x[7], x[8]), torneo=x[9], futbol=True, ciudad=x[14] if len(x) > 14 else None, corners=(x[12], x[13]),
+               equipos={x[1]: (x[10], x[7]), x[2]: (x[11], x[8])})
+          for x in cache["juegos"].values()]
+    return sorted(js, key=lambda j: j["fecha"])
+
+def poisson(lh, la):
+    """Probabilidad de cada marcador hasta 10 goles."""
+    ph = [math.exp(-lh) * lh ** i / math.factorial(i) for i in range(11)]
+    pa = [math.exp(-la) * la ** i / math.factorial(i) for i in range(11)]
+    return {(i, j): ph[i] * pa[j] for i in range(11) for j in range(11)}
+
+def prob(m, cond):
+    return sum(p for (i, j), p in m.items() if cond(i, j)) / sum(m.values())
+
+def modelo(juegos):
+    atk, dfn, n, prueba = {}, {}, {}, []
+    def goles(j):
+        h, a = j["local"], j["visita"]
+        return (1.5 * math.exp(atk.get(h, 0) + dfn.get(a, 0)), 1.15 * math.exp(atk.get(a, 0) + dfn.get(h, 0)))
+    for j in juegos:
+        if not j["fin"]:
+            continue
+        h, a = j["local"], j["visita"]
+        x, y = j["marc"]["home"][0], j["marc"]["away"][0]
+        lh, la = goles(j)
+        if n.get(h, 0) >= 10 and n.get(a, 0) >= 10:
+            m = poisson(lh, la)
+            p = [prob(m, lambda i, k: i > k), prob(m, lambda i, k: i == k), prob(m, lambda i, k: i < k)]
+            real = [x > y, x == y, x < y]
+            prueba.append((sum((q - r) ** 2 for q, r in zip(p, real)), max(range(3), key=p.__getitem__) == real.index(True)))
+        for eq, riv, g, esp in ((h, a, x, lh), (a, h, y, la)):
+            error = max(-2, min(2, g - esp))
+            atk[eq] = atk.get(eq, 0) + .04 * error
+            dfn[riv] = dfn.get(riv, 0) + .04 * error
+            n[eq] = n.get(eq, 0) + 1
+    return goles, n, prueba
+
+def esquinas(juegos, h, a):
+    """Córners esperados según los últimos 20 partidos con dato de cada equipo."""
+    def media(eq):
+        v = []
+        for j in juegos:
+            if j["fin"] and eq in (j["local"], j["visita"]) and None not in j["corners"]:
+                i = 0 if eq == j["local"] else 1
+                v.append((j["corners"][i], j["corners"][1 - i]))
+        v = v[-20:]
+        return (sum(x for x, _ in v) / len(v), sum(y for _, y in v) / len(v)) if len(v) >= 8 else None
+    x, y = media(h), media(a)
+    return (x[0] + y[1] + y[0] + x[1]) / 2 if x and y else None
+
+def resumen(j, juegos, goles, n):
+    """Probabilidades del modelo para un partido, con el mercado más probable."""
+    h, a = j["local"], j["visita"]
+    if n.get(h, 0) < 10 or n.get(a, 0) < 10:
+        return None
+    lh, la = goles(j)
+    m = poisson(lh, la)
+    res = {f"Gana {h}": prob(m, lambda i, x: i > x), "Empate": prob(m, lambda i, x: i == x), f"Gana {a}": prob(m, lambda i, x: x > i)}
+    over, btts = prob(m, lambda i, x: i + x > 2.5), prob(m, lambda i, x: i > 0 and x > 0)
+    opciones = dict(res)
+    opciones["Más de 2.5 goles" if over >= .5 else "Menos de 2.5 goles"] = max(over, 1 - over)
+    opciones["Ambos anotan: " + ("sí" if btts >= .5 else "no")] = max(btts, 1 - btts)
+    texto = "<br>".join(f"{html.escape(k)}: {v:.0%}" for k, v in res.items())
+    texto += f"<br>Goles esperados {lh + la:.1f} · más de 2.5: {over:.0%} · ambos anotan: {btts:.0%}"
+    cor = esquinas(juegos, h, a)
+    if cor:
+        acum, t = [], 0
+        for k in range(31):
+            t += math.exp(-cor) * cor ** k / math.factorial(k)
+            acum.append(t)
+        bajo = next(k for k, v in enumerate(acum) if v >= .15)
+        alto = next(k for k, v in enumerate(acum) if v >= .85)
+        texto += f"<br><strong>Córners:</strong> esperados {cor:.1f}, rango probable {bajo}–{alto}"
+        for linea in (7.5, 8.5, 9.5, 10.5):
+            texto += f"<br>Más de {linea}: {1 - acum[int(linea)]:.0%} · menos: {acum[int(linea)]:.0%}"
+        mas = 1 - acum[int(cor)]
+        opciones[f"{'Más' if mas >= .5 else 'Menos'} de {int(cor) + .5} córners"] = max(mas, 1 - mas)
+    else:
+        texto += "<br>Córners: sin datos suficientes"
+    mejor = max(opciones, key=opciones.get)
+    return (f"<details><summary><b>{opciones[mejor]:.0%}</b>{html.escape(mejor)}<small>{html.escape(a)} @ {html.escape(h)} · "
+            f"{j['fecha']:%d/%m}</small></summary><p>{texto}</p></details>")
+
+def analizar(eventos, errores, INFO, LOGOS):
+    juegos = descargar(errores)
+    goles, n, prueba = modelo(juegos)
+    ahora, filas = datetime.now(timezone.utc), []
+    for j in juegos:
+        if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
+            continue
+        h, a = j["local"], j["visita"]
+        tarjeta = resumen(j, juegos, goles, n)
+        if tarjeta:
+            LOGOS[h], LOGOS[a] = j["logos"]
+            INFO["fut"] = INFO.get("fut", "") + tarjeta
+        codigo, partido = None, f"{a} @ {h}"
+        for e in eventos:
+            ms = e.get("markets", [])
+            subs = [m.get("yes_sub_title", "") for m in ms]
+            if (e.get("series_ticker", "").endswith("GAME") and any(s.lower() in ("tie", "draw") for s in subs)
+                    and any(coincide(s, h) for s in subs) and any(coincide(s, a) for s in subs)):
+                partes = e["event_ticker"].split("-")
+                dias = {(j["fecha"] + timedelta(hours=x)).strftime("%y%b%d").upper() for x in (-12, 0, 2)}
+                if partes[1][:7] in dias:
+                    codigo = partes[1]
+                    break
+        if not codigo:
+            continue
+        lh, la = goles(j)
+        m = poisson(lh, la)
+        fiable = n.get(h, 0) >= 10 and n.get(a, 0) >= 10
+        LOGOS[h], LOGOS[a] = j["logos"]
+        cor = esquinas(juegos, h, a)
+        for e in eventos:
+            partes = e.get("event_ticker", "").split("-")
+            if len(partes) < 2 or partes[1] != codigo:
+                continue
+            serie = e.get("series_ticker", "")
+            for k in e.get("markets", []):
+                bid, ask = float(k.get("yes_bid_dollars") or 0), float(k.get("yes_ask_dollars") or 0)
+                if not 0 < ask < 1 or ask - bid > .1:
+                    continue
+                sub, linea, p, tipo = k.get("yes_sub_title", ""), k.get("floor_strike"), None, serie
+                pick = f"{k.get('title') or e.get('title', '')} → SÍ: {sub}"
+                if serie.endswith("GAME") and not serie.endswith(("1HGAME", "2HGAME")):
+                    if sub.lower() in ("tie", "draw"):
+                        p, tipo = prob(m, lambda i, x: i == x), "Empate"
+                    elif coincide(sub, h) or coincide(sub, a):
+                        local = coincide(sub, h)
+                        p, tipo = prob(m, lambda i, x: i > x if local else x > i), "Partido · GAME"
+                        pick = f"Gana {h if local else a} → SÍ: {h if local else a}"
+                elif serie.endswith("TOTAL") and "1H" not in serie and "TEAM" not in serie and linea is not None:
+                    p, tipo = prob(m, lambda i, x: i + x > float(linea)), "Total de goles"
+                elif serie.endswith("CORNERS") and "TEAM" not in serie and "1H" not in serie and linea is not None and cor:
+                    p, tipo = 1 - sum(math.exp(-cor) * cor ** i / math.factorial(i) for i in range(int(float(linea)) + 1)), "Córners"
+                elif serie.endswith("BTTS"):
+                    p, tipo = prob(m, lambda i, x: i > 0 and x > 0), "Ambos anotan"
+                mid = (bid + ask) / 2
+                filas.append(dict(liga="Fútbol", fecha=j["fecha"], partido=partido, tipo=tipo, pick=pick,
+                                  p=p if fiable and p is not None else mid, mid=mid, precio=ask, v=None,
+                                  modelo=fiable and p is not None))
+        INFO[("Fútbol", j["fecha"], partido)] = (f"<p>{html.escape(j['torneo'])} · goles esperados {html.escape(h)} {lh:.2f} – "
+                                                f"{la:.2f} {html.escape(a)}"
+                                                + (f" · córners esperados {cor:.1f}" if cor else "") + "</p>" + "".join(
+            f"<p><strong>{html.escape(eq)}</strong><br>Últimos 5: {forma(juegos, eq)}</p>" for eq in (h, a)))
+    calidad = "<p>Fútbol: datos insuficientes.</p>"
+    if prueba:
+        calidad = (f"<ul><li><strong>Fútbol (90 minutos)</strong><small>{len(prueba)} partidos · acierto del resultado "
+                   f"{sum(ok for _, ok in prueba) / len(prueba):.0%} · Brier 3 opciones {sum(b for b, _ in prueba) / len(prueba):.3f} "
+                   "(0.667 = azar)</small></li></ul>")
+    return filas, juegos, calidad
+
+def forma(juegos, equipo):
+    r = []
+    for j in juegos:
+        if j["fin"] and equipo in (j["local"], j["visita"]):
+            yo, otro = ("home", "away") if equipo == j["local"] else ("away", "home")
+            d = j["marc"][yo][0] - j["marc"][otro][0]
+            r.append("G" if d > 0 else "E" if d == 0 else "P")
+    return " ".join(r[-5:]) or "sin datos"
