@@ -2,6 +2,7 @@
 import html, json, math, os, unicodedata
 from datetime import date, datetime, timedelta, timezone
 import requests
+import aprende
 
 LIGAS = """eng.1 eng.2 eng.fa eng.league_cup esp.1 esp.2 esp.copa_del_rey ita.1 ita.2 ita.coppa_italia
 ger.1 ger.2 ger.dfb_pokal fra.1 fra.2 fra.coupe_de_france ned.1 por.1 bel.1 tur.1 sco.1 aut.1 gre.1
@@ -84,7 +85,7 @@ def prob(m, cond):
     return sum(p for (i, j), p in m.items() if cond(i, j)) / sum(m.values())
 
 def modelo(juegos):
-    atk, dfn, n, prueba = {}, {}, {}, []
+    atk, dfn, n, prueba, muestras = {}, {}, {}, [], []
     def goles(j):
         h, a = j["local"], j["visita"]
         return (1.5 * math.exp(atk.get(h, 0) + dfn.get(a, 0)), 1.15 * math.exp(atk.get(a, 0) + dfn.get(h, 0)))
@@ -98,13 +99,14 @@ def modelo(juegos):
             m = poisson(lh, la)
             p = [prob(m, lambda i, k: i > k), prob(m, lambda i, k: i == k), prob(m, lambda i, k: i < k)]
             real = [x > y, x == y, x < y]
+            muestras.append((j, p))
             prueba.append((sum((q - r) ** 2 for q, r in zip(p, real)), max(range(3), key=p.__getitem__) == real.index(True)))
         for eq, riv, g, esp in ((h, a, x, lh), (a, h, y, la)):
             error = max(-2, min(2, g - esp))
             atk[eq] = atk.get(eq, 0) + .04 * error
             dfn[riv] = dfn.get(riv, 0) + .04 * error
             n[eq] = n.get(eq, 0) + 1
-    return goles, n, prueba
+    return goles, n, prueba, muestras
 
 def esquinas(juegos, h, a):
     """Córners esperados según los últimos 20 partidos con dato de cada equipo."""
@@ -119,7 +121,7 @@ def esquinas(juegos, h, a):
     x, y = media(h), media(a)
     return (x[0] + y[1] + y[0] + x[1]) / 2 if x and y else None
 
-def resumen(j, juegos, goles, n):
+def resumen(j, juegos, goles, n, aprendido=None):
     """Probabilidades del modelo para un partido, con el mercado más probable."""
     h, a = j["local"], j["visita"]
     if n.get(h, 0) < 10 or n.get(a, 0) < 10:
@@ -127,11 +129,13 @@ def resumen(j, juegos, goles, n):
     lh, la = goles(j)
     m = poisson(lh, la)
     res = {f"Gana {h}": prob(m, lambda i, x: i > x), "Empate": prob(m, lambda i, x: i == x), f"Gana {a}": prob(m, lambda i, x: x > i)}
+    if aprendido:
+        res = dict(zip(res, aprendido))
     over, btts = prob(m, lambda i, x: i + x > 2.5), prob(m, lambda i, x: i > 0 and x > 0)
     opciones = dict(res)
     opciones["Más de 2.5 goles" if over >= .5 else "Menos de 2.5 goles"] = max(over, 1 - over)
     opciones["Ambos anotan: " + ("sí" if btts >= .5 else "no")] = max(btts, 1 - btts)
-    texto = "<br>".join(f"{html.escape(k)}: {v:.0%}" for k, v in res.items())
+    texto = "<em>Solo datos de equipos (sin Kalshi):</em><br>" + "<br>".join(f"{html.escape(k)}: {v:.0%}" for k, v in res.items())
     texto += f"<br>Goles esperados {lh + la:.1f} · más de 2.5: {over:.0%} · ambos anotan: {btts:.0%}"
     cor = esquinas(juegos, h, a)
     if cor:
@@ -154,13 +158,19 @@ def resumen(j, juegos, goles, n):
 
 def analizar(eventos, errores, INFO, LOGOS):
     juegos = descargar(errores)
-    goles, n, prueba = modelo(juegos)
+    goles, n, prueba, muestras = modelo(juegos)
+    proximos = {}
+    for j in juegos:
+        if j["pre"] and n.get(j["local"], 0) >= 10 and n.get(j["visita"], 0) >= 10:
+            m = poisson(*goles(j))
+            proximos[id(j)] = [prob(m, lambda i, k: i > k), prob(m, lambda i, k: i == k), prob(m, lambda i, k: i < k)]
+    aprendido, nota = aprende.futbol(juegos, muestras, proximos)
     ahora, filas = datetime.now(timezone.utc), []
     for j in juegos:
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
             continue
         h, a = j["local"], j["visita"]
-        tarjeta = resumen(j, juegos, goles, n)
+        tarjeta = resumen(j, juegos, goles, n, aprendido.get(id(j)))
         if tarjeta:
             LOGOS[h], LOGOS[a] = j["logos"]
             INFO["fut"] = INFO.get("fut", "") + tarjeta
@@ -207,9 +217,13 @@ def analizar(eventos, errores, INFO, LOGOS):
                 elif serie.endswith("BTTS"):
                     p, tipo = prob(m, lambda i, x: i > 0 and x > 0), "Ambos anotan"
                 mid = (bid + ask) / 2
+                usa = False
+                if id(j) in aprendido and tipo in ("Partido · GAME", "Empate"):
+                    q = aprendido[id(j)]
+                    p, usa = q[1] if tipo == "Empate" else q[0] if coincide(sub, h) else q[2], True
                 filas.append(dict(liga="Fútbol", fecha=j["fecha"], partido=partido, tipo=tipo, pick=pick,
                                   p=p if fiable and p is not None else mid, mid=mid, precio=ask, v=None,
-                                  modelo=fiable and p is not None))
+                                  modelo=fiable and p is not None, ticker=k.get("ticker"), aprendido=usa))
         INFO[("Fútbol", j["fecha"], partido)] = (f"<p>{html.escape(j['torneo'])} · goles esperados {html.escape(h)} {lh:.2f} – "
                                                 f"{la:.2f} {html.escape(a)}"
                                                 + (f" · córners esperados {cor:.1f}" if cor else "") + "</p>" + "".join(
@@ -219,7 +233,7 @@ def analizar(eventos, errores, INFO, LOGOS):
         calidad = (f"<ul><li><strong>Fútbol (90 minutos)</strong><small>{len(prueba)} partidos · acierto del resultado "
                    f"{sum(ok for _, ok in prueba) / len(prueba):.0%} · Brier 3 opciones {sum(b for b, _ in prueba) / len(prueba):.3f} "
                    "(0.667 = azar)</small></li></ul>")
-    return filas, juegos, calidad
+    return filas, juegos, calidad + nota
 
 def forma(juegos, equipo):
     r = []

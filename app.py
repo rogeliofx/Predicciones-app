@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Genera docs/index.html con probabilidades NFL, NBA y MLB. Requiere predictor_deportivo.py."""
-import html, json, math, os, re, time
+import base64, html, json, math, os, re, time
 from datetime import datetime, timedelta, timezone, date
 from zoneinfo import ZoneInfo
 from urllib.parse import quote_plus
@@ -10,6 +10,10 @@ import estudio
 import poly
 import futbol
 import equipos
+import aprende
+import control
+import vivo
+import analista
 import fuentes
 
 # segmento -> (primer período, último); None = partido completo
@@ -250,7 +254,7 @@ def analizar(liga, cfg, juegos, eventos):
                 pick = f"{k.get('title') or e.get('title', '')} → SÍ: {k.get('yes_sub_title', '')}"
                 filas.append(dict(liga=liga, fecha=j["fecha"], partido=f"{j['visita']} @ {j['local']}",
                                   tipo=tipo, pick=pick, p=mercado if p is None else p,
-                                  precio=ask, v=v, modelo=p is not None, mid=mercado))
+                                  precio=ask, v=v, modelo=p is not None, mid=mercado, ticker=k.get("ticker")))
                 # el lado NO del mismo mercado
                 no = 1 - bid
                 if 0 < no < 1:
@@ -289,37 +293,45 @@ def tarjeta(f):
     hora = f["fecha"].astimezone(ZoneInfo("America/Chicago")).strftime("%d/%m %H:%M (Fargo)")
     extra = f"precio {f['precio']:.0%} · sin modelo"
     if f["modelo"]:
-        aviso = " ⚠️ no coinciden: no confiar" if abs(f["p"] - f["mid"]) > .08 else ""
-        extra = f"mercado {f['mid']:.0%} · modelo {f['p']:.0%} · precio {f['precio']:.0%}{aviso}"
+        aviso = " ⚠️ muy distinto a Kalshi: revisa lesiones" if abs(f["equipos"] - f["mid"]) > .10 else ""
+        aviso += f" · calidad: {f.get('estado', 'en prueba')}"
+        extra = f"app {final(f):.0%} · equipos {f['equipos']:.0%} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
-    return (f"<li><b>{f['p'] if f['modelo'] else f['mid']:.0%}</b> {html.escape(f['pick'])}<small>{''.join(map(logo, f['partido'].split(' @ ')))}<br>{f['liga']} · {f['tipo']} · {hora}<br>"
+    return (f"<li><b>{final(f):.0%}</b> {html.escape(f['pick'])}<small>{''.join(map(logo, f['partido'].split(' @ ')))}<br>{f['liga']} · {f['tipo']} · {hora}<br>"
             f"{html.escape(f['partido'])}<br>{extra}</small></li>")
 
-ESTILO = """<style>:root{color-scheme:light}
-body{font:17px -apple-system,sans-serif;max-width:760px;margin:auto;padding:16px;background:#eef4ff;color:#0f1f3d}
-h1{background:linear-gradient(135deg,#1346d8,#12b5cb);color:#fff;padding:24px;border-radius:20px;margin:0 0 12px}
-h2{color:#1346d8;margin-top:28px}
+ICONO = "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zM+zyOEng43m8LFCBAzOnjO3i3MJRIQAby9eRFZ3zsy5RhIzpk1vSkvdEnHIF/zWbTe/+PyffFqg941D+35juHMkg1rDS1WEOldJkdoU06I6CTplbDR3weEIEciPTJ08pYuDkIwxSXLJ8qVgYDemjYxjF/ftU1FenpF249uRUkYC4Xse/P7TT/zM5P6iKwf2v3OMU5VBrclpwhB13HX3ug/OW1i35IheaJJQp4aN5ig4GGN22hozevTggYOtjNUVwuEzfbv27N6wYYPu7zYDU865TGbmzJpd2rtvJlNfHnIcJxqMPPnLn99//30G+vLPLy37wXgZb+bWQkQ8rO++b33lq3uQwebLlx55Zbfey9cyf5wcNpq74ICMmj51uqkbXXFekFLqTFuzdm3t4Upd17srcyhSyNlXr7qmsW3HEU5eKPrCKy/efOvNujQic3oNemwSOQoUNV5PSJBeYO57fOOBp7foBSZwBgjbv7Xq4K+26YVGix6gk8FGcxQcRAQ6zp0954RYPS1c/DbIbrOM0jQtXRM/97OfPvecTyTSSc65ECIvGF2w6K1rrrsGLAiOKxjy9GTUmHIUNDxdEkovNg/+etveH32gF5okCRShxpjJd962dt8Tm3ieAVCPj5PERnMRHIho23ZR394V5eW27NLEiqZpqUx66fJlaPJuOVMQUQoRiIR/eP9DihQACCnCwfC699df9KWLrbp0cFB02HNTtYihLIlNkVHkq3x5z5671ytfE21GESBoecbu+9bvvvc9HjUAgSQx46Sw0VwEB2NMpDMTxo0vLSntSgOHUspn+rZu37p582ajmwiHpmlWTfLW226dMGZ80koTUdAf3PPRni9ccF71oapA78iQX00xSoMyJRovriRIyzdr3zq467Z3MyLTr18pY00KdQREpBea+5/asv2mVczHkSNwTO868Ww0RzMHODRn5mwG2MUyPQe2/J13MnXJblnBoet6oqp27qc/ftetdySsJAL4TF9VVdXn55/30fZdgWho0M/Kg2PyZcw5igxJPKInN9Ts/OaadHX8nE9+7MJ5F1i1iWaqPwFJ0vONw7/fufW6d8hRPKSnPjjxbDQXwaGUQj+fNWNmV82sEQFg0ZLFjT+famRU15YNHfz8c79FRCmlrusZK3PxZZe8v+Y9fyBc9uPxeef0ETVHL64kiQc0e19y+7WrEntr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"
+
+ESTILO = """<style>:root{color-scheme:dark}
+body{font:17px -apple-system,sans-serif;max-width:760px;margin:auto;padding:16px;background:#050805;color:#eef6f0}
+h1{background:#07110b;color:#fff;padding:24px;border-radius:20px;margin:0 0 12px;border:1px solid #17301f;border-bottom:5px solid #39e056}
+h1 span{color:#39e056}
+h1 img{width:56px;height:56px;border-radius:14px;margin-right:14px;padding:0;background:none}
+h2{color:#39e056;margin-top:28px}
+h2::before{content:"";display:inline-block;width:30px;height:30px;border-radius:8px;margin-right:10px;vertical-align:middle;background:url(icono.png) center/cover}
 ul{list-style:none;padding:0}
-li{background:#fff;border-radius:16px;padding:14px;margin:10px 0;box-shadow:0 2px 10px #1346d81f;border-left:6px solid #1346d8}
-b{display:inline-block;font-size:1.3em;margin-right:10px;padding:4px 12px;border-radius:10px;background:#e3edff;color:#1346d8}
-small{display:block;color:#5a6b8c;margin-top:8px;line-height:1.5}
-details{background:#dbe8ff;border-radius:16px;padding:0 14px;margin:10px 0}
-summary{font-weight:600;padding:14px 0;color:#1346d8}
-a{color:#1346d8}
-img{width:38px;height:38px;object-fit:contain;vertical-align:middle;margin-right:8px}
-nav{position:sticky;top:0;background:#eef4ff;padding:8px 0}
-input{box-sizing:border-box;width:100%;font-size:17px;padding:14px;border-radius:14px;border:2px solid #1346d8}
-button{font-size:15px;margin:8px 6px 0 0;padding:10px 14px;border-radius:20px;border:0;background:#dbe8ff;color:#1346d8;font-weight:600}
-button.on{background:#1346d8;color:#fff}
+li{background:#0e1611;border-radius:16px;padding:14px;margin:10px 0;border:1px solid #1b2d21;border-left:6px solid #39e056}
+b{display:inline-block;font-size:1.3em;margin-right:10px;padding:4px 12px;border-radius:10px;background:#123a1e;color:#4cf06a}
+small{display:block;color:#93ab9a;margin-top:8px;line-height:1.5}
+details{background:#0a100c;border:1px solid #1b3a24;border-radius:16px;padding:0 14px;margin:10px 0}
+summary{font-weight:600;padding:14px 0;color:#4cf06a}
+a{color:#4cf06a}
+img{width:38px;height:38px;object-fit:contain;vertical-align:middle;margin-right:8px;background:#fff;border-radius:50%;padding:3px;box-sizing:border-box}
+nav{position:sticky;top:0;background:#050805;padding:8px 0}
+input{box-sizing:border-box;width:100%;font-size:17px;padding:14px;border-radius:14px;border:2px solid #39e056;background:#0e1611;color:#eef6f0}
+button{font-size:15px;margin:8px 6px 0 0;padding:10px 14px;border-radius:20px;border:1px solid #1f4a2c;background:#0e1f13;color:#4cf06a;font-weight:600}
+button.on{background:#39e056;color:#04120a}
+footer{text-align:center;margin:36px 0 12px;color:#93ab9a}
+footer img{width:64px;height:64px;border-radius:16px;padding:0;display:block;margin:0 auto 8px;background:none}
 </style>"""
 GUION = """<script>
 const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button')], q=document.getElementById('q');
 function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.toggle('on',b.dataset.s===id))}
 const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function buscar(){const t=limpio(q.value.trim());
- if(t){ver('equipos');document.getElementById('todos').hidden=false;document.getElementById('fut').hidden=false} else ver('prob');
- document.querySelectorAll('#todos>details,#equipos>details,#fut>details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
-bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver(location.hash.slice(1)||'prob');
+ if(t){ver('equipos');['nfl','nba','mlb','estudio'].forEach(i=>document.getElementById(i).hidden=false);document.getElementById('fut').hidden=false} else ver('estudio');
+ document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
+bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver(location.hash.slice(1)||'estudio');
 bts.forEach(b=>b.addEventListener('click',()=>location.hash=b.dataset.s));
 const carga=Date.now(), recargar=()=>{if(!q.value&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
 setInterval(recargar,60000); document.addEventListener('visibilitychange',()=>{if(!document.hidden)recargar()});
@@ -330,16 +342,47 @@ def pago(precio):  # ganancia neta por cada $100, con comisión estimada
     return 100 * (1 - costo) / costo
 
 def combos(favoritos):
-    mejores = sorted(favoritos, key=lambda f: -f["mid"])
+    mejores = sorted(favoritos, key=lambda f: -final(f))
     salida = []
     for legs in (mejores[:2], mejores[:3], mejores[3:6]):
         if len(legs) < 2:
             continue
-        prob, precio = math.prod(f["mid"] for f in legs), math.prod(f["precio"] for f in legs)
-        lista = "".join(f"<br>• {html.escape(f['pick'].split(': ')[-1])} ({f['mid']:.0%}) · {html.escape(f['partido'])}" for f in legs)
+        prob, precio = math.prod(final(f) for f in legs), math.prod(f["precio"] for f in legs)
+        lista = "".join(f"<br>• {html.escape(f['pick'].split(': ')[-1])} ({final(f):.0%}) · {html.escape(f['partido'])}" for f in legs)
         salida.append(f"<li><b>{prob:.0%}</b>Combo de {len(legs)}<small>{lista}<br>Pasan todos: {prob:.0%} · falla alguno: {1 - prob:.0%}"
                       f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (antes de comisiones; confirma el precio real en Kalshi)</small></li>")
     return "".join(salida) or "<li>No hay suficientes favoritos fiables hoy</li>"
+
+def ganador(lst):
+    """Probabilidad compuesta de ganar (o empatar) de un partido, ajustada a 100%."""
+    v = {}
+    for f in lst:
+        if f["tipo"] in ("Partido · GAME", "GAME", "Empate") and "→ SÍ:" in f["pick"]:
+            nombre = "Empate" if f["tipo"] == "Empate" else f["pick"].split("SÍ: ")[-1]
+            v["Empate" if f["tipo"] == "Empate" else "Gana " + nombre] = final(f)
+    if len(v) < (3 if lst[0]["liga"] == "Fútbol" else 2):
+        return ""
+    total = sum(v.values())
+    return "<p><strong>Resultado (porcentaje compuesto):</strong> " + " · ".join(
+        f"{html.escape(k)} {x / total:.0%}" for k, x in sorted(v.items(), key=lambda kv: -kv[1])) + "</p>"
+
+def en_vivo(filas):
+    """Script de la pestaña En vivo, con el porcentaje previo de cada partido."""
+    previo = {}
+    for partido in {f["partido"] for f in filas}:
+        texto = ganador([f for f in filas if f["partido"] == partido])
+        if texto:
+            previo[partido] = html.unescape(re.sub("<[^>]+>", "", texto)).split(": ", 1)[-1]
+    ligas = [(k, base.LIGAS[k]["ruta"]) for k in CFG] + [("Fútbol", "soccer/" + c) for c in futbol.LIGAS]
+    return vivo.guion(ligas, previo)
+
+def partidos(filas, liga):
+    salida = ""
+    for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas if f["liga"] == liga}, key=lambda k: k[1:]):
+        lst = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -final(f))
+        salida += (f"<details><summary>{''.join(map(logo, partido[2].split(' @ ')))} {html.escape(partido[2])} ({len(lst)})</summary>"
+                   f"{ganador(lst)}{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>")
+    return salida
 
 def pagina(filas, errores):
     def bloque(t, lst):
@@ -348,28 +391,79 @@ def pagina(filas, errores):
     for f in filas:
         if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]:
             k = (f["fecha"], f["partido"])
-            if k not in ganan or f["p"] > ganan[k]["p"]:
+            if k not in ganan or final(f) > final(ganan[k]):
                 ganan[k] = f
-    fiables = [f for f in filas if f["modelo"] and abs(f["p"] - f["mid"]) <= .08 and .2 <= f["precio"] <= .85]
+    fiables = [f for f in filas if f["modelo"] and f.get("estado") != "no pasa" and abs(f["equipos"] - f["mid"]) <= .08 and .2 <= f["precio"] <= .85]
     prob = bloque("Quién gana cada partido", [ganan[k] for k in sorted(ganan)])
-    prob += bloque("Más probables (mercado y modelo coinciden)", sorted(fiables, key=lambda f: -f["p"])[:15])
+    prob += bloque("Más probables (mercado y modelo coinciden)", sorted(fiables, key=lambda f: -final(f))[:15])
     gana = "<p>Más ganancia significa más riesgo: mira siempre el porcentaje.</p>"
     gana += bloque("Mayor pago entre opciones de 40% o más", sorted((f for f in fiables if f["mid"] >= .4), key=lambda f: f["precio"])[:15])
     combo = "<p>Cada partido extra baja la probabilidad. Los combos suelen costar más de lo que valen.</p>"
-    combo += f"<ul>{combos([f for f in ganan.values() if f['modelo'] and abs(f['p'] - f['mid']) <= .08])}</ul>"
-    todos = ""
-    for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas}):
-        lst = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -f["mid"])
-        todos += f"<details><summary>{''.join(map(logo, partido[2].split(' @ ')))} {partido[0]}: {html.escape(partido[2])} ({len(lst)})</summary>{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>"
+    combo += f"<ul>{combos([f for f in ganan.values() if f['modelo'] and f.get('estado') != 'no pasa' and abs(f['equipos'] - f['mid']) <= .08])}</ul>"
+    ligas = ""
+    for liga in CFG:
+        dentro = partidos(filas, liga) or "<p>Sin partidos con mercado abierto en los próximos 3 días (puede estar fuera de temporada).</p>"
+        top = sorted((f for f in fiables if f["liga"] == liga), key=lambda f: -final(f))[:8]
+        ligas += f'<section id="{liga.lower()}">{bloque(liga + ": más probables", top)}<h2>Partidos</h2>{dentro}</section>'
     hoy = datetime.now(ZoneInfo("America/Chicago")).strftime("%d/%m/%Y %H:%M (Fargo)")
     return (f'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Predicciones</title>{ESTILO}'
-            f'<h1>Predicciones</h1><p>Actualizado {hoy}. El número grande es la probabilidad según el análisis de los equipos (si no hay modelo, la del mercado). No hay garantías.</p>'
+            f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Pro Edge AI</title><meta name="apple-mobile-web-app-title" content="Pro Edge AI"><meta name="theme-color" content="#07110b"><link rel="apple-touch-icon" href="icono.png"><link rel="icon" href="icono.png">{ESTILO}'
+            f'<h1><img src="icono.png" alt="">Pro Edge <span>AI</span></h1><p>Actualizado {hoy}. El número grande es la conclusión de la app: datos de los equipos combinados con Kalshi (sin modelo, solo Kalshi). No hay garantías.</p>'
             f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
-            '<button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
-            '<button data-s="combo">Combos</button><button data-s="todos">Partidos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
-            f'<section id="prob">{prob}</section><section id="gana">{gana}</section>'
-            f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section><section id="todos">{todos}</section>{GUION}</html>')
+            '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button><button data-s="nfl">NFL</button><button data-s="nba">NBA</button><button data-s="mlb">MLB</button><button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
+            '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
+            f'<section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
+            f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION}{en_vivo(filas)}</html>')
+
+APRENDIDO = {}
+
+def combinar(filas, grupos):
+    """Probabilidad combinada: 65% precio de Kalshi y 35% datos de los equipos (pesos sin validar)."""
+    indice = {(liga, j["fecha"], f"{j['visita']} @ {j['local']}"): j for liga, js in grupos.items() for j in js}
+    recorte = lambda x, m: max(-m, min(m, x))
+    def puntos(j, equipo):
+        return {"G": 1, "E": .5, "P": 0}[equipos.resultado(j, equipo)]
+    for f in filas:
+        f["equipos"], f["comb"] = None, f["mid"]
+        if not f["modelo"]:
+            continue
+        ajuste = 0
+        j = indice.get((f["liga"], f["fecha"], f["partido"]))
+        if j and f["tipo"] in ("Partido · GAME", "GAME") and not f.get("aprendido"):
+            lado = f["pick"].split("→ ")[-1]
+            nombre = lado.split(": ", 1)[-1]
+            ambos = (j["local"], j["visita"])
+            eq = next((t for t in ambos if t == nombre or base.coincide(nombre, t)), None)
+            if eq:
+                rival = ambos[1] if eq == ambos[0] else ambos[0]
+                jugados = [x for x in grupos[f["liga"]] if x["fin"]]
+                forma = []
+                for t in (eq, rival):
+                    u = [puntos(x, t) for x in jugados if t in (x["local"], x["visita"])][-10:]
+                    forma.append(sum(u) / len(u) if u else .5)
+                duelos = [puntos(x, eq) for x in jugados if {x["local"], x["visita"]} == set(ambos)][-8:]
+                ajuste = recorte(.06 * (forma[0] - forma[1]), .03)
+                if duelos:
+                    ajuste += recorte(.08 * (sum(duelos) / len(duelos) - .5) * len(duelos) / (len(duelos) + 6), .03)
+                if lado.startswith("NO"):
+                    ajuste = -ajuste
+        f["equipos"] = max(.01, min(.99, f["p"] + ajuste))
+        clave = (f["liga"], f["fecha"], f["partido"])
+        if clave in APRENDIDO and j and f["tipo"] in ("Partido · GAME", "GAME"):
+            lado = f["pick"].split("→ ")[-1]
+            nombre = lado.split(": ", 1)[-1]
+            local, visita = base.coincide(nombre, j["local"]), base.coincide(nombre, j["visita"])
+            if local != visita:
+                q = APRENDIDO[clave] if local else 1 - APRENDIDO[clave]
+                f["equipos"] = max(.01, min(.99, 1 - q if lado.startswith("NO") else q))
+        f["comb"] = .65 * f["mid"] + .35 * f["equipos"]
+
+def final(f):
+    """Datos de equipos combinados con Kalshi; sin modelo, solo Kalshi."""
+    if f.get("equipos") is None:
+        return f["mid"]
+    w = f.get("peso", control.PESO_INICIAL)
+    return w * f["mid"] + (1 - w) * f["equipos"]
 
 def registro(filas, jugados, ruta="docs/historial.json"):
     """Guarda el favorito de cada partido antes de jugarse y luego anota si acertó."""
@@ -383,7 +477,7 @@ def registro(filas, jugados, ruta="docs/historial.json"):
             visita, local = f["partido"].split(" @ ")
             equipo = next((t for t in (local, visita) if base.coincide(f["pick"].split("SÍ: ")[-1], t)), None)
             if equipo:
-                h[f"{f['partido']}|{f['fecha'].isoformat()}"] = dict(equipo=equipo, mid=f["mid"], ok=None)
+                h[f"{f['partido']}|{f['fecha'].isoformat()}"] = dict(equipo=equipo, mid=f["mid"], p=f["equipos"], comb=f["comb"], ok=None)
     for j in jugados:
         x = h.get(f"{j['visita']} @ {j['local']}|{j['fecha'].isoformat()}")
         a, b = j["marc"]["home"][0], j["marc"]["away"][0]
@@ -396,8 +490,14 @@ def registro(filas, jugados, ruta="docs/historial.json"):
     if not r:
         return f"<ul><li>Registrando {len(h)} favoritos. Los resultados aparecerán cuando terminen los partidos.</li></ul>"
     ok, esperado = sum(x["ok"] for x in r), sum(x["mid"] for x in r)
+    c = [x for x in r if x.get("p") is not None]
+    nota = ""
+    if c:
+        brier = lambda k: sum((x[k] - x["ok"]) ** 2 for x in c) / len(c)
+        nota = (f"<br>Error en {len(c)} partidos (menor es mejor): Kalshi {brier('mid'):.3f} · "
+                f"equipos {brier('p'):.3f} · combinada {brier('comb'):.3f}")
     return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok} de {len(r)} · "
-            f"según los precios se esperaban {esperado:.1f}<br>Con menos de 100 partidos, la diferencia puede ser suerte.</small></li></ul>")
+            f"según los precios se esperaban {esperado:.1f}{nota}<br>Con menos de 100 partidos, la diferencia puede ser suerte.</small></li></ul>")
 
 def valor_y_calibracion(liga, juegos, filas):
     """Elo independiente del mercado: mide su calibración y busca valor en mercados de ganador."""
@@ -427,7 +527,7 @@ def valor_y_calibracion(liga, juegos, filas):
         j = por_partido.get((f["fecha"], f["partido"]))
         if not (j and f["liga"] == liga and f["modelo"] and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]):
             continue
-        pl = base.prob_local(elo, j, cfg)
+        pl = APRENDIDO.get((liga, j["fecha"], f["partido"]), base.prob_local(elo, j, cfg))
         nombre = f["pick"].split("SÍ: ")[-1]
         equipo = next((t for t in (j["local"], j["visita"]) if base.coincide(nombre, t)), None)
         if not equipo:
@@ -486,15 +586,18 @@ def main():
                 lesiones = lesionados(base.LIGAS[liga]["ruta"])
             except Exception:
                 lesiones = {}; errores.append(f"{liga}: sin lista de lesionados")
+            if lesiones:
+                INFO[("lesiones", liga)] = lesiones
             contexto(liga, juegos, lesiones)
             jugados += juegos
             por_liga[liga] = juegos
+            probs, nota = aprende.entrenar(liga, juegos, base.LIGAS[liga])
+            APRENDIDO.update(probs)
             o, c = valor_y_calibracion(liga, juegos, filas)
             ops += o
-            calidad.append(c)
+            calidad += [c, nota]
         except Exception as e:
             errores.append(f"{liga}: error {e}")
-    INFO["historial"] = registro(filas, jugados)
     try:
         f_filas, f_juegos, f_calidad = futbol.analizar(eventos, errores, INFO, LOGOS)
         filas += f_filas
@@ -502,14 +605,23 @@ def main():
         calidad.append(f_calidad)
     except Exception as e:
         errores.append(f"Fútbol: error {type(e).__name__}")
+    combinar(filas, dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}))
+    INFO["control"] = control.aplicar(filas, errores)
+    for f in filas:
+        f["comb"] = final(f)
+    INFO["historial"] = registro(filas, jugados)
     fuentes.agregar(dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), INFO, errores)
     equipos.previos(dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), INFO)
     INFO["equipos"] = equipos.fichas(dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), ops, plantilla,
                                      {k: v["ruta"] for k, v in base.LIGAS.items()}, logo)
+    try:   # después de fuentes y equipos, para que la conclusión quede arriba de cada partido
+        INFO["estudio"] = analista.analizar(filas, dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), INFO, logo)
+    except Exception as e:
+        errores.append(f"Estudio: error {type(e).__name__}")
     tarjetas = "".join(map(tarjeta_valor, sorted(ops, key=lambda o: -o["edge"] / o["costo"])))
     INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Estimaciones del modelo, sin demostrar con dinero. Úsalas primero en simulación.</p>"
                      f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
-    INFO["calidad"] = papel(ops, jugados, "docs/papel.json") + "".join(calidad)
+    INFO["calidad"] = INFO.get("control", "") + papel(ops, jugados, "docs/papel.json") + "".join(calidad)
     datos, avisos = estudio.actualizar(por_liga)
     errores += avisos
     validas, tabla = estudio.analizar(datos)
@@ -525,6 +637,8 @@ def main():
     INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
                        if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")
     os.makedirs("docs", exist_ok=True)
+    with open("docs/icono.png", "wb") as fh:
+        fh.write(base64.b64decode(ICONO))
     with open("docs/index.html", "w", encoding="utf-8") as fh:
         fh.write(pagina(filas, errores))
     print(len(filas), "predicciones", errores)
