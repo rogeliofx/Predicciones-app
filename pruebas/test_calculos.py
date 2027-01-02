@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(RAIZ)
 sys.path.insert(0, RAIZ)
-import app, combos_dia, control, experto, futbol, poly
+import app, combos_dia, control, experto, futbol, poly, simulador
 
 class Calculos(unittest.TestCase):
     def test_todo_el_codigo_compila(self):
@@ -124,6 +124,37 @@ class Calculos(unittest.TestCase):
         f = dict(precio=.50, poly=dict(precio=.495, tasa=.11))   # más barato a la vista, más caro con comisión
         self.assertEqual(poly.cobros(f)[0][0], "Kalshi")
         self.assertAlmostEqual(poly.combo_poly(.5), .5 + .5 * (.055 + .06 * .0625) + .6 * .5 ** 10)
+
+    def test_simulacion_respeta_el_limite_y_cuadra(self):
+        ahora = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+        juego = datetime(2027, 1, 2, 20, tzinfo=timezone.utc)
+        def fila(i, lado, mid, propia):
+            return dict(liga="NBA", tipo=f"Tipo {i % 40}", pick=f"x → {lado}: y", precio=round(mid + .01, 2), mid=mid, equipos=.5,
+                        ticker=f"T{i}-{i}", fecha=juego, partido=f"Partido {i // 3}", final=propia)
+        filas = [fila(i, "SÍ" if i % 2 else "NO", .6, .7 if i % 5 == 0 else .6) for i in range(120)]
+        c = dict(libre=300.0, abiertas=[], cerradas=[], curva=[])
+        simulador.comprar(c, filas, lambda f: f["final"], ahora)
+        self.assertLessEqual(simulador.en_juego(c), 150)
+        self.assertGreater(simulador.en_juego(c), 140)
+        self.assertAlmostEqual(simulador.valor(c), 300)
+        self.assertEqual(len({x["ticker"] for x in c["abiertas"]}), len(c["abiertas"]))
+        self.assertEqual({x["motivo"] for x in c["abiertas"] if x["p"] > .65}, {"ventaja"})
+        pocas = dict(libre=300.0, abiertas=[], cerradas=[], curva=[])
+        simulador.comprar(pocas, filas[1:3], lambda f: f["final"], ahora)   # se acaban los mercados antes que el dinero
+        self.assertEqual(len(pocas["abiertas"]), 2)
+        abiertas = [dict(x) for x in c["abiertas"]]
+        gana_si = {"markets": [dict(ticker=x["ticker"], result="yes") for x in abiertas]}
+        simulador.cerrar(c, datetime(2027, 1, 3, 12, tzinfo=timezone.utc), lambda *a: gana_si)
+        self.assertEqual(c["abiertas"], [])
+        esperado = 300 + sum((x["n"] if x["si"] else 0) - x["pagado"] for x in abiertas)   # el lado NO pierde si sale SÍ
+        self.assertAlmostEqual(c["libre"], esperado, places=2)
+        self.assertEqual({x["pago"] for x in c["cerradas"] if not x["si"]}, {0})
+
+    def test_simulacion_empate_paga_la_mitad(self):
+        x = dict(ticker="A", si=False, n=10, pagado=5.2, f="2027-01-02T01:00:00+00:00")
+        c = dict(libre=100.0, abiertas=[x], cerradas=[])
+        simulador.cerrar(c, datetime(2027, 1, 2, 12, tzinfo=timezone.utc), lambda *a: {"markets": [dict(ticker="A", result="scalar", settlement_value_dollars="0.5000")]})
+        self.assertEqual((c["libre"], x["resultado"]), (105, -.2))
 
 if __name__ == "__main__":
     unittest.main()

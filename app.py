@@ -22,6 +22,7 @@ import analista
 import experto
 import fuentes
 import red
+import simulador
 
 # segmento -> (primer período, último); None = partido completo
 Q = {"": None, "1Q": (0, 1), "2Q": (1, 2), "3Q": (2, 3), "4Q": (3, 4), "1H": (0, 2), "2H": (2, 4)}
@@ -800,6 +801,10 @@ def main():
         poly.cargar(filas, errores)
     except Exception as e:
         errores.append(f"Polymarket: error {type(e).__name__}")
+    try:   # sin dinero real; solo guarda un archivo, no sale en la página
+        simulador.actualizar(filas, final)
+    except Exception as e:
+        print("Simulación de $300: error", type(e).__name__, e)
     try:
         INFO["combos"] = combos_dia.actualizar(filas, final, errores)
     except Exception as e:
