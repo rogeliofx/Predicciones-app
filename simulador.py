@@ -1,16 +1,17 @@
-"""Cinco cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
+"""Siete cuentas simuladas, casi todas de $1.000, con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
 
 Principal (principal.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
 Medición (medicion.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
 Combos (combos.json): combos de 2 o 3 partidos muy probables que, si aciertan, cobran cerca del doble de lo puesto. Su precio es una estimación.
 Ideas (ideas.json): reglas fijas sobre favoritos, escritas antes de jugarse los partidos, para comprobarlas con partidos nuevos.
 Límite (limite.json): no compra al momento; deja órdenes al mejor precio de compra, donde la app ve margen, y solo cuenta las que se habrían llenado.
+Escaleras (escalera_a.json y escalera_b.json): empiezan con $200, reinvierten lo cobrado hasta 4 escalones y vuelven a empezar. Las reglas no se cambian a mitad.
 No aparecen en la app: las lee la oficina del proyecto."""
 import itertools, math, re
 from datetime import datetime, timedelta, timezone
 import combos_dia, poly, red
 
-RUTA, FUERTE, COMBOS, IDEAS, LIMITE = (f"simulacion/{n}.json" for n in ("medicion", "principal", "combos", "ideas", "limite"))
+RUTA, FUERTE, COMBOS, IDEAS, LIMITE, ESCALERA_A, ESCALERA_B = (f"simulacion/{n}.json" for n in ("medicion", "principal", "combos", "ideas", "limite", "escalera_a", "escalera_b"))
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
 CAPITAL, RIESGO = 1000.0, .5           # capital inicial y parte máxima en juego a la vez
 VENTAJA = .005                        # la app ve al menos medio punto más de lo que cuesta, comisión incluida
@@ -27,6 +28,8 @@ REGLAS = [("NFL: el favorito gana por 7 o más", "NFL", (6.5, 8.5), True),
           ("Fútbol: el favorito no gana por 2 o más", "Fútbol", (1.5, 1.5), False)]
 FAVORITO, PARTE_IDEA, ANTES = .7, .02, 130   # precio mínimo del favorito, parte del capital inicial y minutos antes del partido
 ESPERA, MARGEN, ORDENES, PARTE_LIMITE = .0175, .01, 20, .02   # comisión de una orden que espera (tabla de Kalshi, julio de 2026), margen mínimo, órdenes a la vez y parte del valor
+BASE, ESCALONES, A_LA_VEZ = 200.0, 4, 5   # dinero con el que empieza cada escalera, escalones y escaleras a la vez
+COBRO_A, PRECIO_B = (2.0, 2.3), (.44, .47)   # A: cobro de cada combo por dólar; B: precio de la orden límite
 
 def comision(sitio, n, precio, tasa):
     c = (.07 if sitio == "Kalshi" else tasa) * n * precio * (1 - precio)
@@ -128,8 +131,13 @@ def comprar_fuerte(c, filas, final, ahora, pedir=red.pedir):
 
 def comprar_combos(c, filas, final, ahora, permitidos=None):
     """Combos de 2 o 3 partidos distintos, todos muy probables, que cobren cerca del doble de lo puesto; primero el mejor según la app. Cada uno usa el 20% del capital."""
-    usados = {(p["g"], p["f"]) for x in c["abiertas"] for p in x["piernas"]}
-    repetidos = {x["ticker"] for x in c["abiertas"] + c["cerradas"]}
+    for o in combos_posibles(filas, final, ahora, permitidos):
+        if c["libre"] < MINIMA * valor(c) or valor(c) < 1:
+            break
+        anotar_combo(c, o, MINIMA * valor(c), ahora)
+
+def combos_posibles(filas, final, ahora, permitidos, cobra=COBRO, partidos=(2, 3)):
+    """[(media por cada $100, sitio, costo, medidas, partes)], del mejor al peor según la app."""
     pronto = [f for f in filas if ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(hours=HORAS)]
     por_partido = {}
     for p in combos_dia.candidatas(pronto, final, permitidos):
@@ -140,31 +148,30 @@ def comprar_combos(c, filas, final, ahora, permitidos=None):
              for p in sorted((p for p in v if p["app"] >= PROBABLE and a <= p["precio"] < b), key=valor_de, reverse=True)[:1]]
     lista = sorted(lista, key=valor_de, reverse=True)[:60]
     posibles = []
-    for n in (2, 3):
+    for n in partidos:
         for k in itertools.combinations(lista, n):
             if len({(p["g"], p["f"]) for p in k}) < n or not .4 <= math.prod(p["precio"] for p in k) <= .6:
                 continue
             m = combos_dia.medir(k)
             sitio, cobro = combos_dia.cobros(k, m)[0]
-            if COBRO[0] <= cobro / 100 <= COBRO[1]:
+            if cobra[0] <= cobro / 100 <= cobra[1]:
                 posibles.append((m["app"] * cobro - 100, sitio, 100 / cobro, m, k))
-    posibles.sort(key=lambda o: -o[0])
-    for media, sitio, costo, m, k in posibles:
-        if c["libre"] < MINIMA * valor(c) or valor(c) < 1:
-            break
-        nombre = "+".join(sorted(p["t"] for p in k))
-        if nombre in repetidos or any((p["g"], p["f"]) in usados for p in k):
-            continue   # cada partido, en un solo combo a la vez
-        n = int(MINIMA * valor(c) / costo)
-        if not n:
-            break
-        k = sorted(k, key=lambda p: p["f"])
-        pagado = round(n * costo, 2)
-        c["abiertas"].append(dict(ticker=nombre, si=True, pick="", l="Combo", t=f"{len(k)} partidos", g=" + ".join(p["g"] for p in k), f=k[-1]["f"],
-                                  piernas=[{q: p[q] for q in ("t", "n", "g", "l", "f", "app", "precio")} for p in k], sitio=sitio, precio=round(costo, 4), n=n,
-                                  pagado=pagado, p=round(m["app"], 4), m=round(m["kalshi"], 4), media=round(media, 1), motivo="combo", v=ahora.isoformat()))
-        c["libre"] = round(c["libre"] - pagado, 2)
-        usados |= {(p["g"], p["f"]) for p in k}
+    return sorted(posibles, key=lambda o: -o[0])
+
+def anotar_combo(c, o, dinero, ahora, **mas):
+    """Compra un combo con ese dinero, si ninguno de sus partidos está ya en otro combo abierto. Devuelve si lo compró."""
+    media, sitio, costo, m, k = o
+    usados = {(p["g"], p["f"]) for x in c["abiertas"] for p in x["piernas"]}
+    nombre, n = "+".join(sorted(p["t"] for p in k)), int(dinero / costo)
+    if not n or nombre in {x["ticker"] for x in c["abiertas"] + c["cerradas"]} or any((p["g"], p["f"]) in usados for p in k):
+        return False
+    k = sorted(k, key=lambda p: p["f"])
+    pagado = round(n * costo, 2)
+    c["abiertas"].append(dict(ticker=nombre, si=True, pick="", l="Combo", t=f"{len(k)} partidos", g=" + ".join(p["g"] for p in k), f=k[-1]["f"],
+                              piernas=[{q: p[q] for q in ("t", "n", "g", "l", "f", "app", "precio")} for p in k], sitio=sitio, precio=round(costo, 4), n=n,
+                              pagado=pagado, p=round(m["app"], 4), m=round(m["kalshi"], 4), media=round(media, 1), motivo="combo", v=ahora.isoformat(), **mas))
+    c["libre"] = round(c["libre"] - pagado, 2)
+    return True
 
 def comprar_ideas(c, filas, final, ahora):
     """Una compra pequeña, siempre igual, por partido y regla, poco antes de empezar y solo en Kalshi."""
@@ -205,35 +212,87 @@ def llenar(c, ahora, pedir=red.pedir):
             c["abiertas"].append({k: v for k, v in o.items() if k != "delante"})
             c["libre"] = round(c["libre"] - o["pagado"], 2)
 
-def comprar_limite(c, filas, final, ahora, pedir=red.pedir):
-    """Órdenes al mejor precio de compra de Kalshi, una por partido, donde la app ve al menos un punto de margen con la comisión reducida."""
-    llenar(c, ahora, pedir)
-    tengo = {(x["g"], x["f"]) for x in c["abiertas"]}
-    v = []
+def ordenes(c, filas, final, ahora, pedir, rango, margen, cuantas):
+    """[(fila, sí, precio, contratos delante)] para órdenes al mejor precio de compra de Kalshi, una por partido, de más a menos margen según la app."""
+    gana = lambda f, p: final(f) - p - ESPERA * p * (1 - p)
+    v, partidos, elegidas = [], {(x["g"], x["f"]) for x in c["abiertas"]}, []
     for f in filas:
         if not f.get("ticker") or f.get("equipos") is None or not ahora + timedelta(minutes=15) < f["fecha"] < ahora + timedelta(hours=HORAS):
             continue
         p = 2 * f["mid"] - f["precio"]
         # con más de 4 centavos entre compra y venta casi nadie opera y la orden no se llenaría
-        if .15 <= p <= .9 and f["precio"] - f["mid"] <= .02 + 1e-9 and final(f) - p - ESPERA * p * (1 - p) >= MARGEN and abs(f["equipos"] - f["mid"]) <= .15:
+        if rango[0] - 1e-9 <= p <= rango[1] + 1e-9 and f["precio"] - f["mid"] <= .02 + 1e-9 and gana(f, p) >= margen and abs(f["equipos"] - f["mid"]) <= .15:
             v.append((final(f) - p, f))
-    elegidas, partidos = [], set(tengo)
     for _, f in sorted(v, key=lambda o: -o[0]):
-        if (f["partido"], f["fecha"].isoformat()) not in partidos and len(elegidas) < ORDENES:
+        if (f["partido"], f["fecha"].isoformat()) not in partidos and len(elegidas) < cuantas:
             partidos.add((f["partido"], f["fecha"].isoformat())); elegidas.append(f)
     vivos = {m["ticker"]: m for m in pedir(API, {"tickers": ",".join(f["ticker"] for f in elegidas), "limit": 200}).get("markets", [])} if elegidas else {}
-    c["ordenes"] = []
+    salida = []
     for f in elegidas:
         m, si = vivos.get(f["ticker"], {}), "→ SÍ:" in f["pick"]
         p = float(m.get("yes_bid_dollars") or 0) if si else 1 - float(m.get("yes_ask_dollars") or 1)
-        delante = float(m.get("yes_bid_size_fp" if si else "yes_ask_size_fp") or 0)
-        if not .15 <= p <= .9 or final(f) - p - ESPERA * p * (1 - p) < MARGEN:
+        if rango[0] - 1e-9 <= p <= rango[1] + 1e-9 and gana(f, p) >= margen:
+            salida.append((f, si, p, float(m.get("yes_bid_size_fp" if si else "yes_ask_size_fp") or 0)))
+    return salida
+
+def ordenar(c, o, dinero, final, ahora, motivo, **mas):
+    """Deja anotada una orden de práctica con ese dinero como máximo."""
+    f, si, p, delante = o
+    costo = lambda n: round(n * p + math.ceil(round(ESPERA * n * p * (1 - p) * 100, 6)) / 100, 2)
+    n = int(dinero / p)
+    while n and costo(n) > dinero + 1e-9:
+        n -= 1
+    if n:
+        c["ordenes"].append(dict(ticker=f["ticker"], si=si, pick=f["pick"], l=f["liga"], t=f["tipo"], g=f["partido"], f=f["fecha"].isoformat(), sitio="Kalshi", precio=round(p, 4),
+                                 n=n, pagado=costo(n), p=round(final(f), 4), m=round(f["mid"], 4), motivo=motivo, v=ahora.isoformat(), delante=delante, **mas))
+
+def comprar_limite(c, filas, final, ahora, pedir=red.pedir):
+    """Órdenes donde la app ve al menos un punto de margen con la comisión reducida."""
+    llenar(c, ahora, pedir)
+    c["ordenes"] = []
+    for o in ordenes(c, filas, final, ahora, pedir, (.15, .9), MARGEN, ORDENES):
+        ordenar(c, o, PARTE_LIMITE * valor(c), final, ahora, "orden límite")
+
+def avanzar(c, retira):
+    """Pone al día cada escalera con su última apuesta y abre nuevas de $200 hasta tener 5 en marcha. "retira" es la parte que se guarda tras cada acierto."""
+    escaleras = c.setdefault("escaleras", [])
+    for e in escaleras:
+        x = next((x for x in c["cerradas"] if (x["esc"], x["paso"]) == (e["id"], e["paso"])), None) if e["estado"] == "viva" else None
+        if not x:
             continue
-        n = int(PARTE_LIMITE * valor(c) / p)
-        pagado = round(n * p + math.ceil(round(ESPERA * n * p * (1 - p) * 100, 6)) / 100, 2)
-        if n:
-            c["ordenes"].append(dict(ticker=f["ticker"], si=si, pick=f["pick"], l=f["liga"], t=f["tipo"], g=f["partido"], f=f["fecha"].isoformat(), sitio="Kalshi", precio=round(p, 4),
-                                     n=n, pagado=pagado, p=round(final(f), 4), m=round(f["mid"], 4), motivo="orden límite", v=ahora.isoformat(), delante=delante))
+        cobrado = e["dinero"] - x["pagado"] + x["cobrado"]   # lo que no se usó, por comprar contratos enteros, más lo cobrado
+        if x["cobrado"] < x["pagado"]:
+            e.update(estado="fallida", dinero=0.0, guardado=round(e["guardado"] + cobrado, 2))
+        else:
+            fin = e["paso"] == ESCALONES
+            guarda = cobrado if fin else cobrado * retira
+            e.update(estado="completa" if fin else "viva", paso=e["paso"] + (not fin), dinero=round(cobrado - guarda, 2), guardado=round(e["guardado"] + guarda, 2), aciertos=e["aciertos"] + 1)
+    while sum(e["estado"] == "viva" for e in escaleras) < A_LA_VEZ:
+        escaleras.append(dict(id=len(escaleras) + 1, paso=1, dinero=BASE, guardado=0.0, aciertos=0, estado="viva"))
+        c["capital"], c["libre"] = round(c["capital"] + BASE, 2), round(c["libre"] + BASE, 2)   # dinero nuevo
+
+def libres(c):
+    """Escaleras que esperan su próxima apuesta."""
+    ocupadas = {x["esc"] for x in c["abiertas"]}
+    return [e for e in c["escaleras"] if e["estado"] == "viva" and e["id"] not in ocupadas]
+
+def comprar_escalera_a(c, filas, final, ahora, permitidos=None):
+    """La escalera de Rogelio: un combo de 3 partidos muy probables que cobre 2 veces o más, y reinvertir todo."""
+    avanzar(c, 0)
+    espera = libres(c)
+    for o in combos_posibles(filas, final, ahora, permitidos, COBRO_A, (3,)) if espera else []:
+        if not espera:
+            break
+        if anotar_combo(c, o, espera[0]["dinero"], ahora, esc=espera[0]["id"], paso=espera[0]["paso"]):
+            espera.pop(0)
+
+def comprar_escalera_b(c, filas, final, ahora, pedir=red.pedir):
+    """Una sola apuesta por escalón con orden límite cerca de 46 centavos; tras cada acierto guarda la mitad."""
+    llenar(c, ahora, pedir)
+    avanzar(c, .5)
+    c["ordenes"], espera = [], libres(c)
+    for e, o in zip(espera, ordenes(c, filas, final, ahora, pedir, PRECIO_B, -1, len(espera)) if espera else []):
+        ordenar(c, o, e["dinero"], final, ahora, "escalera", esc=e["id"], paso=e["paso"])
 
 def comprar(c, filas, final, ahora):
     """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""
@@ -283,7 +342,8 @@ def cierre(c, filas, ahora):
             x["cierre"] = round(medios[x["ticker"], x["si"]], 4)
 
 def pasada(ruta, compra, filas, final, ahora):
-    c = red.leer_json(ruta, None) or dict(inicio=ahora.isoformat(), capital=CAPITAL, libre=CAPITAL, abiertas=[], cerradas=[], curva=[])
+    capital = 0.0 if ruta in (ESCALERA_A, ESCALERA_B) else CAPITAL   # las escaleras ponen $200 al empezar cada una
+    c = red.leer_json(ruta, None) or dict(inicio=ahora.isoformat(), capital=capital, libre=capital, abiertas=[], cerradas=[], curva=[])
     try:
         cerrar(c, ahora)
     except Exception as e:
@@ -304,4 +364,6 @@ def actualizar(filas, final, ahora=None):
     ahora = ahora or datetime.now(timezone.utc)
     def combos(c, filas, final, ahora):
         comprar_combos(c, filas, final, ahora, combos_dia.permitidos([]))
-    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos), (IDEAS, comprar_ideas), (LIMITE, comprar_limite)))
+    def escalera_a(c, filas, final, ahora):
+        comprar_escalera_a(c, filas, final, ahora, combos_dia.permitidos([]))
+    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos), (IDEAS, comprar_ideas), (LIMITE, comprar_limite), (ESCALERA_A, escalera_a), (ESCALERA_B, comprar_escalera_b)))

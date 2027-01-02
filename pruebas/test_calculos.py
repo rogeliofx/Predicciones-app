@@ -225,6 +225,40 @@ class Calculos(unittest.TestCase):
             self.assertEqual((len(c["abiertas"]), len(c["ordenes"])), (compras, 1 - compras))
             self.assertAlmostEqual(c["libre"], 1000 - sum(x["pagado"] for x in c["abiertas"]))
 
+    def test_escaleras(self):
+        nueva = lambda: dict(capital=0.0, libre=0.0, abiertas=[], cerradas=[], curva=[])
+        def termina(c, e, pagado, cobrado):
+            c["libre"] = round(c["libre"] - pagado + cobrado, 2)
+            c["cerradas"].append(dict(esc=e["id"], paso=e["paso"], pagado=pagado, cobrado=cobrado))
+        for retira, dinero, guardado in ((0, 400, 0), (.5, 200, 200)):
+            c = nueva()
+            simulador.avanzar(c, retira)
+            self.assertEqual((c["capital"], c["libre"], len(c["escaleras"])), (1000, 1000, 5))
+            a, b = c["escaleras"][:2]
+            termina(c, a, 199, 399); termina(c, b, 200, 0)
+            simulador.avanzar(c, retira); simulador.avanzar(c, retira)   # repetir la pasada no cambia nada
+            self.assertEqual((a["paso"], a["dinero"], a["guardado"], b["estado"]), (2, dinero, guardado, "fallida"))
+            self.assertEqual((c["capital"], len(c["escaleras"])), (1200, 6))
+            for _ in range(3):
+                termina(c, a, a["dinero"], 2 * a["dinero"]); simulador.avanzar(c, retira)
+            self.assertEqual((a["estado"], a["aciertos"], a["dinero"]), ("completa", 4, 0))
+            self.assertAlmostEqual(simulador.valor(c), sum(e["dinero"] + e["guardado"] for e in c["escaleras"]))
+
+    def test_escaleras_compran_lo_acordado(self):
+        ahora = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+        base = lambda i, precio, mid: dict(liga="NBA", tipo="Partido · GAME", pick="Gana → SÍ: y", precio=precio, mid=mid, equipos=mid, modelo=True, ticker=f"E{i}-{precio}",
+                                           fecha=ahora + timedelta(hours=6), partido=f"A{i} @ B{i}")
+        c = dict(capital=0.0, libre=0.0, abiertas=[], cerradas=[], curva=[])
+        simulador.comprar_escalera_a(c, [base(i, .77, .76) for i in range(6)], lambda f: f["mid"], ahora)
+        self.assertEqual(len(c["abiertas"]), 2)   # seis partidos dan para dos combos de tres
+        self.assertTrue(all(len(x["piernas"]) == 3 and 2 <= x["n"] / x["pagado"] <= 2.3 and 198 < x["pagado"] <= 200 for x in c["abiertas"]))
+        c = dict(capital=0.0, libre=0.0, abiertas=[], cerradas=[], curva=[])
+        vivo = lambda u, q: {"trades": []} if u.endswith("trades") else {"markets": [dict(ticker=t, yes_bid_dollars="0.4600", yes_ask_dollars="0.4800", yes_bid_size_fp="10") for t in q["tickers"].split(",")]}
+        simulador.comprar_escalera_b(c, [base(i, .48, .47) for i in range(3)] + [base(9, .60, .59)], lambda f: f["mid"], ahora, vivo)
+        self.assertEqual([(o["esc"], o["paso"], o["precio"]) for o in c["ordenes"]], [(1, 1, .46), (2, 1, .46), (3, 1, .46)])
+        self.assertTrue(all(2.1 < o["n"] / o["pagado"] < 2.2 and o["pagado"] <= 200 for o in c["ordenes"]))
+        self.assertEqual(c["abiertas"], [])   # sin ventas a ese precio no hay apuesta
+
     def test_combo_espera_a_todos_los_partidos(self):
         x = dict(ticker="A+B", si=True, n=10, pagado=3.3, f="2027-01-03T01:00:00+00:00", piernas=[dict(t="A", f="2027-01-02T01:00:00+00:00"), dict(t="B", f="2027-01-03T01:00:00+00:00")])
         c = dict(libre=0.0, abiertas=[x], cerradas=[])
