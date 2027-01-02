@@ -804,7 +804,7 @@ def main():
     try:   # sin dinero real; solo guarda un archivo, no sale en la página
         simulador.actualizar(filas, final)
     except Exception as e:
-        print("Simulación de $300: error", type(e).__name__, e)
+        print("Simulación: error", type(e).__name__, e)
     try:
         INFO["combos"] = combos_dia.actualizar(filas, final, errores)
     except Exception as e:

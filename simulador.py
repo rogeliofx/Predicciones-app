@@ -1,15 +1,15 @@
-"""Dos cuentas simuladas de $300 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
+"""Dos cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
 
-Principal (fuerte.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
-Medición (cuenta.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
+Principal (principal.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
+Medición (medicion.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
 No aparecen en la app: las lee la oficina del proyecto."""
 import math
 from datetime import datetime, timedelta, timezone
 import poly, red
 
-RUTA, FUERTE = "simulacion/cuenta.json", "simulacion/fuerte.json"
+RUTA, FUERTE = "simulacion/medicion.json", "simulacion/principal.json"
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
-CAPITAL, RIESGO = 300.0, .5           # capital inicial y parte máxima en juego a la vez
+CAPITAL, RIESGO = 1000.0, .5           # capital inicial y parte máxima en juego a la vez
 VENTAJA = .005                        # la app ve al menos medio punto más de lo que cuesta, comisión incluida
 PARTE = {"ventaja": .03, "prueba": .015}   # parte del capital en cada compra
 POR_PARTIDO, HORAS = 3, 36            # compras por partido y antelación máxima
