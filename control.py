@@ -21,14 +21,22 @@ def guardar(h):
 
 def liquidar(h, errores):
     limite = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat()
-    abiertos = [t for t, x in h.items() if x["r"] is None and x["f"] < limite][:1000]
+    abiertos = [t for t, x in h.items() if x["r"] is None and not x.get("nulo") and x["f"] < limite][:1000]
     try:
         for i in range(0, len(abiertos), 100):
             r = requests.get(API, params={"tickers": ",".join(abiertos[i:i + 100]), "limit": 200}, timeout=30)
             r.raise_for_status()
             for m in r.json().get("markets", []):
-                if m.get("ticker") in h and m.get("result") in ("yes", "no"):
+                if m.get("ticker") not in h:
+                    continue
+                if m.get("result") in ("yes", "no"):
                     h[m["ticker"]]["r"] = int(m["result"] == "yes")
+                elif m.get("result") == "scalar" and m.get("settlement_value_dollars") not in (None, ""):
+                    valor = float(m["settlement_value_dollars"])
+                    if valor == .5:   # empate: cada lado paga 50¢
+                        h[m["ticker"]]["r"] = .5
+                    else:   # otro pago parcial (p. ej. partido cancelado): se cierra sin juzgar la predicción
+                        h[m["ticker"]]["nulo"] = True
     except Exception as e:
         errores.append(f"Control de calidad sin resultados nuevos ({type(e).__name__})")
 
@@ -52,7 +60,16 @@ def evaluar(h):
             peso = mejor(antes)
         if partidos >= MINIMO:
             dif = brier(peso, despues) - brier(1, despues)
-            estado = ("solo Kalshi (los equipos no aportan)" if peso == 1 else "mejora a Kalshi" if dif < -.001
+            # mejora solo si es clara: por partido, más allá de dos errores estándar
+            por_partido = {}
+            for x in despues:
+                d = (peso * x["m"] + (1 - peso) * x["e"] - x["r"]) ** 2 - (x["m"] - x["r"]) ** 2
+                por_partido.setdefault(x["g"], []).append(d)
+            d = [sum(v_) / len(v_) for v_ in por_partido.values()]
+            media = sum(d) / len(d)
+            se = (sum((z - media) ** 2 for z in d) / max(len(d) - 1, 1) / len(d)) ** .5
+            estado = ("solo Kalshi (los equipos no aportan)" if peso == 1 else
+                      "mejora a Kalshi" if dif < -.001 and media + 2 * se < 0
                       else "igual que Kalshi" if dif <= .001 else "no pasa")
         info[clave] = dict(n=len(v), partidos=partidos, app=brier(peso, despues), kalshi=brier(1, despues),
                            equipos=brier(0, despues), peso=peso, estado=estado)
@@ -68,13 +85,17 @@ def aplicar(filas, errores):
         f["estado"] = x["estado"] if x else "en prueba"
         t = f.get("ticker")
         if t and f.get("equipos") is not None and "→ SÍ:" in f["pick"] and f["fecha"] > ahora:
-            h.setdefault(t, dict(l=f["liga"], t=f["tipo"], g=f"{f['partido']}|{f['fecha'].date()}",
-                                 f=f["fecha"].isoformat(), m=f["mid"], e=f["equipos"], r=None))
+            # m0/p0/v0: primer precio medio, primer precio de compra y cuándo se vieron; m/v: el último antes del partido (casi el cierre).
+            # Los registros antiguos sin m0 guardaban en m el primer precio, sin la hora.
+            x = h.get(t) or dict(m0=f["mid"], p0=f["precio"], v0=ahora.isoformat())
+            h[t] = dict(l=f["liga"], t=f["tipo"], g=f"{f['partido']}|{f['fecha'].date()}",
+                        f=f["fecha"].isoformat(), m=f["mid"], e=f["equipos"], r=None,
+                        m0=x["m0"] if "m0" in x else x["m"], p0=x.get("p0"), v0=x.get("v0"), v=ahora.isoformat())
     guardar(h)
     filas_html = "".join(
         f"<li><strong>{html.escape(l)} · {html.escape(t)}: {x['estado']}</strong><small>{x['n']} mercados de {x['partidos']} partidos · "
         f"error (menor es mejor): app {x['app']:.4f} · Kalshi {x['kalshi']:.4f} · solo equipos {x['equipos']:.4f}<br>"
         f"Peso de Kalshi usado: {x['peso']:.0%}</small></li>" for (l, t), x in sorted(info.items()))
-    pendientes = sum(x["r"] is None for x in h.values())
+    pendientes = sum(x["r"] is None and not x.get("nulo") for x in h.values())
     return (f"<h2>Control de calidad por mercado</h2><p>{pendientes} predicciones esperando resultado. "
             f"Se juzga a partir de {MINIMO} partidos.</p><ul>{filas_html or '<li>Aún sin resultados.</li>'}</ul>")

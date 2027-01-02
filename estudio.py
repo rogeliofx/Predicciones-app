@@ -30,16 +30,20 @@ def liquidados(serie):
 def precio_previo(serie, ticker, inicio):
     """Último ASK por hora cerrado al menos 30 minutos antes del partido."""
     fin = int((inicio - timedelta(minutes=30)).timestamp())
+    respondio = False
     for path in (f"/series/{serie}/markets/{ticker}/candlesticks", f"/historical/markets/{ticker}/candlesticks"):
         try:
             velas = pedir(path, start_ts=fin - 43200, end_ts=fin, period_interval=60).get("candlesticks", [])
         except requests.HTTPError:
             continue
+        respondio = True
         for v in reversed(velas):
             a = v.get("yes_ask") or {}
             x = float(a.get("close_dollars") or a.get("close") or 0)
             if 0 < x < 1:
                 return x
+    if not respondio:
+        raise RuntimeError("sin precio: se reintentará")
     return None
 
 def actualizar(juegos_por_liga, maximo=500):

@@ -67,12 +67,12 @@ def comparar(filas, jugados):
             break
     for j in jugados:
         a, b = j["marc"]["home"][0], j["marc"]["away"][0]
-        if not j["fin"] or a == b:
+        if not j["fin"] or (a == b and not a):   # 0-0 terminado: partido cancelado
             continue
         for equipo, gano in ((j["local"], a > b), (j["visita"], b > a)):
             x = h.get(f"{j['visita']} @ {j['local']}|{j['fecha'].isoformat()}|{equipo}")
             if x:
-                x["gano"] = int(gano)
+                x["gano"] = .5 if a == b else int(gano)   # empate: ambos lados pagan 50¢
     os.makedirs("docs", exist_ok=True)
     with open(RUTA, "w", encoding="utf-8") as fh:
         json.dump(h, fh, ensure_ascii=False)

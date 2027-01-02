@@ -216,7 +216,8 @@ def analizar(liga, cfg, juegos, eventos):
     pref = "KX" + cfg["serie"]
     mios = [e for e in eventos if e.get("series_ticker", "").startswith(pref)]
     ganador = [m for e in mios if e["series_ticker"] == pref + "GAME" for m in e.get("markets", [])]
-    ahora, filas = datetime.now(timezone.utc), []
+    ahora, filas, usados = datetime.now(timezone.utc), [], set()
+    ganador.sort(key=lambda m: m.get("event_ticker", ""))
     for j in juegos:
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
             continue
@@ -226,7 +227,7 @@ def analizar(liga, cfg, juegos, eventos):
         codigo, nombres = None, {}
         for g in ganador:
             c = g["event_ticker"].split("-")[1]
-            if base.fecha_ticker(g["event_ticker"]) != dia:
+            if c in usados or base.fecha_ticker(g["event_ticker"]) != dia:
                 continue
             n = {}
             for x in ganador:
@@ -239,6 +240,7 @@ def analizar(liga, cfg, juegos, eventos):
                 break
         if not codigo:
             continue
+        usados.add(codigo)
         for e in mios:
             partes = e.get("event_ticker", "").split("-")
             if len(partes) < 2 or partes[1] != codigo:
@@ -278,6 +280,8 @@ def estimar(sufijo, k, j, nombres, modelos):
     sub, linea = k.get("yes_sub_title", ""), k.get("floor_strike")
     equipo = next((eq for eq, n in nombres.items() if n.lower() in sub.lower()), None)
     mu = h - a if equipo == j["local"] else a - h
+    if tipo == "RFI":
+        return mayor(.5, h + a, st), etiqueta
     if tipo in ("GAME", "WINNER") and equipo:
         return mayor(0 if seg == "" else .5, mu, sm if equipo == j["local"] else [-e for e in sm]), etiqueta
     if tipo == "SPREAD" and equipo and linea is not None:
@@ -333,7 +337,7 @@ function buscar(){const t=limpio(q.value.trim());
  document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
 bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver(location.hash.slice(1)||'estudio');
 bts.forEach(b=>b.addEventListener('click',()=>location.hash=b.dataset.s));
-const carga=Date.now(), recargar=()=>{if(!q.value&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
+const carga=Date.now(), recargar=()=>{if(!q.value&&!document.querySelector('details[open]')&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
 setInterval(recargar,60000); document.addEventListener('visibilitychange',()=>{if(!document.hidden)recargar()});
 </script>"""
 
@@ -347,10 +351,10 @@ def combos(favoritos):
     for legs in (mejores[:2], mejores[:3], mejores[3:6]):
         if len(legs) < 2:
             continue
-        prob, precio = math.prod(final(f) for f in legs), math.prod(f["precio"] for f in legs)
+        prob, precio = math.prod(final(f) for f in legs), math.prod(analista.costo(f["precio"]) for f in legs)
         lista = "".join(f"<br>• {html.escape(f['pick'].split(': ')[-1])} ({final(f):.0%}) · {html.escape(f['partido'])}" for f in legs)
         salida.append(f"<li><b>{prob:.0%}</b>Combo de {len(legs)}<small>{lista}<br>Pasan todos: {prob:.0%} · falla alguno: {1 - prob:.0%}"
-                      f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (antes de comisiones; confirma el precio real en Kalshi)</small></li>")
+                      f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (con comisión estimada; confirma el precio real en Kalshi)</small></li>")
     return "".join(salida) or "<li>No hay suficientes favoritos fiables hoy</li>"
 
 def ganador(lst):
@@ -366,6 +370,20 @@ def ganador(lst):
     return "<p><strong>Resultado (porcentaje compuesto):</strong> " + " · ".join(
         f"{html.escape(k)} {x / total:.0%}" for k, x in sorted(v.items(), key=lambda kv: -kv[1])) + "</p>"
 
+def recordar(nuevo, ruta="docs/previo.json", horas=12):
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            guardado = json.load(fh)
+    except Exception:
+        guardado = {}
+    ahora = time.time()
+    guardado = {k: v for k, v in guardado.items() if ahora - v[1] < horas * 3600}
+    guardado.update({k: [v, ahora] for k, v in nuevo.items()})
+    os.makedirs("docs", exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(guardado, fh, ensure_ascii=False)
+    return {k: v[0] for k, v in guardado.items()}
+
 def en_vivo(filas):
     """Script de la pestaña En vivo, con el porcentaje previo de cada partido."""
     previo = {}
@@ -373,6 +391,7 @@ def en_vivo(filas):
         texto = ganador([f for f in filas if f["partido"] == partido])
         if texto:
             previo[partido] = html.unescape(re.sub("<[^>]+>", "", texto)).split(": ", 1)[-1]
+    previo = recordar(previo)
     ligas = [(k, base.LIGAS[k]["ruta"]) for k in CFG] + [("Fútbol", "soccer/" + c) for c in futbol.LIGAS]
     return vivo.guion(ligas, previo)
 
@@ -483,6 +502,8 @@ def registro(filas, jugados, ruta="docs/historial.json"):
         a, b = j["marc"]["home"][0], j["marc"]["away"][0]
         if x and j["fin"] and (a != b or j.get("futbol")):   # en fútbol empatar es fallar
             x["ok"] = a != b and x["equipo"] == (j["local"] if a > b else j["visita"])
+        elif x and j["fin"] and a:   # empate de NFL: cuenta medio acierto, como paga Kalshi
+            x["ok"] = .5
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as fh:
         json.dump(h, fh, ensure_ascii=False)
@@ -496,7 +517,7 @@ def registro(filas, jugados, ruta="docs/historial.json"):
         brier = lambda k: sum((x[k] - x["ok"]) ** 2 for x in c) / len(c)
         nota = (f"<br>Error en {len(c)} partidos (menor es mejor): Kalshi {brier('mid'):.3f} · "
                 f"equipos {brier('p'):.3f} · combinada {brier('comb'):.3f}")
-    return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok} de {len(r)} · "
+    return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok:g} de {len(r)} · "
             f"según los precios se esperaban {esperado:.1f}{nota}<br>Con menos de 100 partidos, la diferencia puede ser suerte.</small></li></ul>")
 
 def valor_y_calibracion(liga, juegos, filas):
@@ -547,8 +568,20 @@ def tarjeta_valor(o):
             f"<br>Valor esperado por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .04:.0%}"
             f"<br>Probabilidad mínima para no perder: {o['costo']:.0%} · perderías {1 - o['ia']:.0%} de las veces</small></li>")
 
-def papel(ops, jugados, ruta="docs/papel.json"):
-    """Compra simulada de $100 en cada oportunidad, al primer precio visto."""
+def precio_de(costo):
+    """Precio ASK a partir del costo con comisión (inversa de precio + .07 * precio * (1 - precio))."""
+    return (1.07 - math.sqrt(1.07 ** 2 - .28 * costo)) / .14
+
+def resumen_clv(h):
+    """CLV: precio justo justo antes del partido menos el precio al que se compró."""
+    v = [x["cierre"] - x["precio"] for x in h.values() if x["ganancia"] is not None and x.get("cierre") is not None]
+    if not v:
+        return "<br>CLV: aún sin operaciones cerradas con precio de cierre."
+    return (f"<br>CLV medio: {100 * sum(v) / len(v):+.1f} puntos en {len(v)} operaciones · compró mejor que el cierre en "
+            f"{sum(x > 0 for x in v) / len(v):.0%}. El cierre es el último precio visto, hasta una hora o más antes del partido.")
+
+def papel(ops, filas, jugados, ruta="docs/papel.json"):
+    """Compra simulada de $100 en cada oportunidad, al primer precio visto. Guarda también el último antes del partido."""
     try:
         with open(ruta, encoding="utf-8") as fh:
             h = json.load(fh)
@@ -556,20 +589,31 @@ def papel(ops, jugados, ruta="docs/papel.json"):
         h = {}
     for o in ops:
         h.setdefault(f"{o['partido']}|{o['fecha'].isoformat()}", dict(equipo=o["equipo"], costo=o["costo"], ia=o["ia"], ganancia=None))
+    for x in h.values():
+        x.setdefault("precio", round(precio_de(x["costo"]), 4))   # también en las guardadas antes de este cambio
+    for f in filas:   # solo hay partidos que no han empezado
+        x = h.get(f"{f['partido']}|{f['fecha'].isoformat()}")
+        if (x and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]
+                and base.coincide(f["pick"].split("SÍ: ")[-1], x["equipo"])):
+            x["cierre"], x["cierre_visto"] = f["mid"], datetime.now(timezone.utc).isoformat()
     for j in jugados:
         x = h.get(f"{j['visita']} @ {j['local']}|{j['fecha'].isoformat()}")
         a, b = j["marc"]["home"][0], j["marc"]["away"][0]
         if x and j["fin"] and a != b:
             gano = x["equipo"] == (j["local"] if a > b else j["visita"])
             x["ganancia"] = 100 * (1 - x["costo"]) / x["costo"] if gano else -100
+        elif x and j["fin"] and a:   # empate de NFL: cada contrato paga 50¢
+            x["ganancia"], x["empate"] = 100 * (.5 - x["costo"]) / x["costo"], True
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as fh:
         json.dump(h, fh, ensure_ascii=False)
     r = [x["ganancia"] for x in h.values() if x["ganancia"] is not None]
+    ganadas = sum(x["ganancia"] > 0 and not x.get("empate") for x in h.values() if x["ganancia"] is not None)
+    empates = sum(bool(x.get("empate")) for x in h.values())
     if not r:
         return f"<ul><li>Operaciones simuladas abiertas: {len(h)}. Aún sin resultados.</li></ul>"
-    return (f"<ul><li><strong>Operaciones simuladas</strong><small>{len(r)} cerradas · ganadas {sum(g > 0 for g in r)} · "
-            f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.</small></li></ul>")
+    return (f"<ul><li><strong>Operaciones simuladas</strong><small>{len(r)} cerradas · ganadas {ganadas} · empates {empates} · "
+            f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.{resumen_clv(h)}</small></li></ul>")
 
 def main():
     filas, errores, jugados, ops, calidad = [], [], [], [], []
@@ -577,7 +621,8 @@ def main():
     try:
         eventos = eventos_kalshi()
     except requests.RequestException as e:
-        eventos = []; errores.append(f"Kalshi no respondió: {e}")
+        print("Kalshi no respondió; se conserva la página anterior:", e)
+        return
     for liga, cfg in CFG.items():
         try:
             juegos = descargar(base.LIGAS[liga]["ruta"])
@@ -621,7 +666,7 @@ def main():
     tarjetas = "".join(map(tarjeta_valor, sorted(ops, key=lambda o: -o["edge"] / o["costo"])))
     INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Estimaciones del modelo, sin demostrar con dinero. Úsalas primero en simulación.</p>"
                      f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
-    INFO["calidad"] = INFO.get("control", "") + papel(ops, jugados, "docs/papel.json") + "".join(calidad)
+    INFO["calidad"] = INFO.get("control", "") + papel(ops, filas, jugados, "docs/papel.json") + "".join(calidad)
     datos, avisos = estudio.actualizar(por_liga)
     errores += avisos
     validas, tabla = estudio.analizar(datos)

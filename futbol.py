@@ -203,7 +203,9 @@ def analizar(eventos, errores, INFO, LOGOS):
                     continue
                 sub, linea, p, tipo = k.get("yes_sub_title", ""), k.get("floor_strike"), None, serie
                 pick = f"{k.get('title') or e.get('title', '')} → SÍ: {sub}"
-                if serie.endswith("GAME") and not serie.endswith(("1HGAME", "2HGAME")):
+                if "1H" in serie or "2H" in serie:
+                    pass   # mercados de un solo tiempo: sin modelo
+                elif serie.endswith("GAME"):
                     if sub.lower() in ("tie", "draw"):
                         p, tipo = prob(m, lambda i, x: i == x), "Empate"
                     elif coincide(sub, h) or coincide(sub, a):
