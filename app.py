@@ -352,6 +352,8 @@ def detalle_precio(f):
         aviso += f" · calidad: {f.get('estado', 'en prueba')}"
         casas = f" · casas {f['casas']:.0%}" if f.get("casas") is not None else ""
         extra = f"app {final(f):.0%} · equipos {f['equipos']:.0%}{casas} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
+    if f.get("poly"):
+        extra += f"<br>Por cada $100 cobrarías: {poly.frase(poly.cobros(f), fanduel=False)}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
     return extra
 
@@ -543,7 +545,7 @@ def pagina(filas, errores):
             f'<h1><img src="icono.png" alt="">Pro Edge <span>AI</span></h1><p>Actualizado {hoy}. El número grande es la conclusión de la app: datos de los equipos combinados con Kalshi (sin modelo, solo Kalshi). No hay garantías.</p>'
             f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
             '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button>'
-            f'{botones}<button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
+            f'{botones}<button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Mejor cuota</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
             '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
             f'<section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
             f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION.replace("__VERSION__", VERSION)}{en_vivo(filas)}{refresco.guion(VERSION)}{bloqueo.GUION}</html>')
@@ -795,6 +797,10 @@ def main():
         f["comb"] = final(f)
     INFO["historial"] = registro(filas, jugados)
     try:
+        poly.cargar(filas, errores)
+    except Exception as e:
+        errores.append(f"Polymarket: error {type(e).__name__}")
+    try:
         INFO["combos"] = combos_dia.actualizar(filas, final, errores)
     except Exception as e:
         errores.append(f"Combos: error {type(e).__name__}")
@@ -820,10 +826,10 @@ def main():
                       f"<ul>{''.join(map(tarjeta, sorted(hist, key=lambda f: -final(f)))) or '<li>NO BET: ninguna ventaja demostrada hoy</li>'}</ul><ul>{tabla}</ul>")
     ganan = favoritos(filas)
     puesto = {k: i for i, k in enumerate(por_probabilidad(ganan))}
-    texto, avisos = poly.comparar(sorted((f for f in filas if f["liga"] != "Fútbol"),
-                                         key=lambda f: (puesto.get((f["liga"], f["fecha"], f["partido"]), len(puesto)), -final(f))), jugados)
-    errores += avisos
-    INFO["poly"] = "<h2>Kalshi vs Polymarket</h2><p>Precios de Polymarket internacional, no de Polymarket US.</p>" + texto
+    try:
+        INFO["poly"] = poly.comparar(sorted(filas, key=lambda f: (puesto.get((f["liga"], f["fecha"], f["partido"]), len(puesto)), -final(f))), jugados)
+    except Exception as e:
+        errores.append(f"Mejor cuota: error {type(e).__name__}")
     mejor = max(ops, key=lambda o: o["edge"], default=None)
     INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
                        if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")

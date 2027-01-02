@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(RAIZ)
 sys.path.insert(0, RAIZ)
-import app, combos_dia, control, experto, futbol
+import app, combos_dia, control, experto, futbol, poly
 
 class Calculos(unittest.TestCase):
     def test_todo_el_codigo_compila(self):
@@ -93,6 +93,37 @@ class Calculos(unittest.TestCase):
             h = json.load(fh)
         malos = [t for t, x in h.items() if any(x.get(k) is not None and not 0 <= x[k] <= 1 for k in ("m", "e", "p", "d", "c", "i"))]
         self.assertEqual(malos, [])
+
+    def test_polymarket_no_invierte_equipo_ni_linea(self):
+        def mercado(tipo, bid, ask, lados, linea=None, pregunta=""):
+            return dict(sportsMarketType=tipo, active=True, closed=False, line=linea, question=pregunta, feeCoefficient=.11, comboEnabled=True,
+                        bestBidQuote={"value": str(bid)}, bestAskQuote={"value": str(ask)},
+                        marketSides=[dict(description=d, long=i == 0, team={"name": e} if e else None) for i, (d, e) in enumerate(lados)])
+        A, B = "Cleveland Cavaliers", "Charlotte Hornets"
+        m = poly.leer_mercados(dict(markets=[
+            mercado("basketball_team_full_game_winner", .57, .58, [("Cavaliers", A), ("Hornets", B)]),
+            mercado("basketball_team_full_game_spread", .30, .32, [("-7.50", A), ("+7.50", B)], -7.5),
+            mercado("basketball_team_full_game_spread", .90, .92, [("+9.50", A), ("-9.50", B)], 9.5),
+            mercado("basketball_team_full_game_total", .50, .52, [("Over", None), ("Under", None)], 217.5)]), "NBA", B, A)   # visita A en casa de B
+        self.assertEqual(m["GAME", "V", 0, True]["precio"], .58)
+        self.assertEqual(m["GAME", "L", 0, True]["precio"], .43)
+        self.assertEqual(m["SPREAD", "V", 7.5, True]["precio"], .32)
+        self.assertEqual(m["SPREAD", "V", 7.5, False]["precio"], .70)
+        self.assertEqual(m["SPREAD", "L", 9.5, True]["precio"], .10)   # B gana por más de 9.5
+        self.assertEqual(m["TOTAL", None, 217.5, True]["precio"], .52)
+
+    def test_polymarket_empareja_solo_el_partido_correcto(self):
+        fecha = datetime(2027, 1, 2, 13, tzinfo=timezone.utc)
+        ev = lambda slug, *n: dict(slug=slug, startTime="2027-01-02T13:00:00Z", teams=[dict(name=x) for x in n])
+        lista = [ev("a", "Rayo Vallecano de Madrid", "Club Atletico de Madrid"), ev("b", "Real Madrid CF", "Getafe CF")]
+        self.assertEqual(poly.emparejar(lista, "Atlético Madrid @ Rayo Vallecano", fecha, "Fútbol"), "a")
+        self.assertEqual(poly.emparejar(lista, "Getafe @ Real Madrid", fecha, "Fútbol"), "b")
+        self.assertIsNone(poly.emparejar(lista, "Sevilla @ Real Sociedad", fecha, "Fútbol"))
+
+    def test_mejor_cuota_cuenta_la_comision(self):
+        f = dict(precio=.50, poly=dict(precio=.495, tasa=.11))   # más barato a la vista, más caro con comisión
+        self.assertEqual(poly.cobros(f)[0][0], "Kalshi")
+        self.assertAlmostEqual(poly.combo_poly(.5), .5 + .5 * (.055 + .06 * .0625) + .6 * .5 ** 10)
 
 if __name__ == "__main__":
     unittest.main()

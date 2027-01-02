@@ -269,7 +269,7 @@ def analizar(eventos, juegos, INFO, LOGOS):
                 bid, ask = float(k.get("yes_bid_dollars") or 0), float(k.get("yes_ask_dollars") or 0)
                 if not 0 < ask < 1 or ask - bid > .1:
                     continue
-                sub, linea, p, pc, tipo = k.get("yes_sub_title", ""), k.get("floor_strike"), None, None, serie
+                sub, linea, p, pc, tipo, mide = k.get("yes_sub_title", ""), k.get("floor_strike"), None, None, serie, None
                 pick = f"{k.get('title') or e.get('title', '')} → SÍ: {sub}"
                 tiempo = "1H" if "1H" in serie else "2H" if "2H" in serie else ""
                 nombre = {"": "", "1H": "1ª mitad · ", "2H": "2ª mitad · "}[tiempo]
@@ -280,9 +280,11 @@ def analizar(eventos, juegos, INFO, LOGOS):
                 elif serie.endswith("CORNERS"):
                     if linea is not None and cor and not tiempo:
                         p, tipo = prob_corners(cor, float(linea), k.get("strike_type")), "Córners"
+                        mide = "", "CORNERS", None, float(linea) - .5 * (k.get("strike_type") == "greater_or_equal")
                 elif serie.endswith(("GAME", "1H", "2H")) and lado:
                     cond = {"E": lambda i, x: i == x, "L": lambda i, x: i > x, "V": lambda i, x: x > i}[lado]
                     tipo = nombre + ("Empate" if lado == "E" else "GAME" if tiempo else "Partido · GAME")
+                    mide = tiempo, "GAME", lado, 0
                     if not tiempo:
                         if lado != "E":
                             pick = f"Gana {h if lado == 'L' else a} → SÍ: {h if lado == 'L' else a}"
@@ -293,10 +295,13 @@ def analizar(eventos, juegos, INFO, LOGOS):
                         pc, cond = c[orden] if c else None, None
                 elif serie.endswith("TOTAL") and "TEAM" not in serie and linea is not None:
                     cond, tipo = lambda i, x: i + x > float(linea), nombre + "Total de goles"
+                    mide = tiempo, "TOTAL", None, float(linea)
                 elif serie.endswith("BTTS"):
                     cond, tipo = lambda i, x: i > 0 and x > 0, nombre + "Ambos anotan"
+                    mide = tiempo, "BTTS", None, 0
                 elif serie.endswith("SPREAD") and lado in ("L", "V") and linea is not None:
                     cond, tipo = (lambda i, x: i - x > float(linea)) if lado == "L" else (lambda i, x: x - i > float(linea)), nombre + "Margen"
+                    mide = tiempo, "SPREAD", lado, float(linea)
                 if cond:
                     p, pc = prob(propios[tiempo], cond), prob(de_casas[tiempo], cond) if de_casas else None
                 if not fiable:
@@ -306,7 +311,7 @@ def analizar(eventos, juegos, INFO, LOGOS):
                 if pc is not None and not serie.endswith("GAME"):
                     p = pc   # en goles, mitades y margen las casas aciertan más que el cálculo propio
                 fila = dict(liga="Fútbol", fecha=j["fecha"], partido=partido, tipo=tipo, pick=pick, p=mid if p is None else p,
-                            mid=mid, precio=ask, v=None, modelo=p is not None, ticker=k.get("ticker"), aprendido=usa)
+                            mid=mid, precio=ask, v=None, modelo=p is not None, ticker=k.get("ticker"), aprendido=usa, mide=mide)
                 if pc is not None:
                     fila.update(experto=True, datos=propio, casas=pc, ia=None, pesos=PESOS if serie.endswith("GAME") else PESOS_GOLES)
                 filas.append(fila)
