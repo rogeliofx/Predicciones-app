@@ -1,15 +1,13 @@
 """Compara precios y precisión de Kalshi y Polymarket (mercado de ganador)."""
 import html, json, os
 from datetime import datetime, timezone
-import requests
+import red
 
 API = "https://gamma-api.polymarket.com"
 RUTA = "docs/plataformas.json"
 
 def pedir(path, **params):
-    r = requests.get(API + path, params=params, timeout=30)
-    r.raise_for_status()
-    return r.json()
+    return red.pedir(API + path, params)
 
 def partidos(liga):
     serie = next(s["series"] for s in pedir("/sports") if s.get("sport") == liga.lower())
@@ -38,16 +36,14 @@ def comparar(filas, jugados):
     except FileNotFoundError:
         h = {}
     tarjetas, avisos, cache, ahora = [], [], {}, datetime.now(timezone.utc)
+    filas = [f for f in filas if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"] and f["fecha"] > ahora]
+    ligas = list(dict.fromkeys(f["liga"] for f in filas))
+    for liga, (lista, error) in zip(ligas, red.en_paralelo(partidos, ligas)):
+        cache[liga] = lista or []
+        if error:
+            avisos.append(f"{liga}: sin datos de Polymarket ({type(error).__name__})")
     for f in filas:
-        if not (f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"] and f["fecha"] > ahora):
-            continue
         liga = f["liga"]
-        if liga not in cache:
-            try:
-                cache[liga] = partidos(liga)
-            except Exception as e:
-                cache[liga] = []
-                avisos.append(f"{liga}: sin datos de Polymarket ({type(e).__name__})")
         visita, local = f["partido"].split(" @ ")
         nombre = f["pick"].split("SÍ: ")[-1].lower()
         equipo = next((t for t in (local, visita) if t.lower().startswith(nombre)), None)

@@ -11,7 +11,7 @@ const caja=document.getElementById('vivolista'), estado=document.getElementById(
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const DATOS={possessionPct:'Posesión %',totalShots:'Tiros',shotsOnTarget:'Tiros a puerta',wonCorners:'Córners',foulsCommitted:'Faltas',
  fieldGoalPct:'Tiros de campo %',threePointFieldGoalPct:'Triples %',rebounds:'Rebotes',assists:'Asistencias',hits:'Hits',errors:'Errores'};
-let ocupado=false, ultima=0;
+let ocupado=false, ultima=0; const memo={};   // por liga: cuándo toca volver a pedirla y qué hay en vivo
 function tarjeta(liga,ev){
  const c=ev.competitions[0], L={}; c.competitors.forEach(x=>L[x.homeAway]=x);
  const a=L.away, h=L.home, st=ev.status||c.status, s=c.situation||{};
@@ -34,9 +34,13 @@ async function actualizar(){
  if(ocupado||sec.hidden||document.hidden||Date.now()-ultima<30000) return;
  ocupado=true;
  const res=await Promise.allSettled(LIGAS.map(async ([nombre,ruta])=>{
+  const m=memo[ruta]; if(m&&Date.now()<m.toca) return m.vivos;
   const r=await fetch(`https://site.api.espn.com/apis/site/v2/sports/${ruta}/scoreboard`,{cache:'no-store'});
   if(!r.ok) throw new Error(r.status);
-  return ((await r.json()).events||[]).filter(e=>e.status?.type?.state==='in').map(e=>tarjeta(nombre,e));}));
+  const evs=(await r.json()).events||[], vivos=evs.filter(e=>e.status?.type?.state==='in').map(e=>tarjeta(nombre,e));
+  // sin partidos en juego ni a punto de empezar, basta con mirar esa liga cada 5 minutos
+  const cerca=vivos.length||evs.some(e=>e.status?.type?.state==='pre'&&new Date(e.date)-Date.now()<360000);
+  memo[ruta]={vivos,toca:Date.now()+(cerca?0:300000)}; return vivos;}));
  const buenas=res.filter(x=>x.status==='fulfilled'), lista=buenas.flatMap(x=>x.value);
  ultima=Date.now(); ocupado=false;
  if(!buenas.length){estado.textContent='No se pudo conectar con ESPN. Reintentando…';return}

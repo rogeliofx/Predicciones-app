@@ -1,8 +1,8 @@
 """Fútbol europeo: resultados de ESPN, modelo de goles (Poisson) y mercados de Kalshi."""
 import html, json, math, os, unicodedata
 from datetime import date, datetime, timedelta, timezone
-import requests
 import aprende
+import red
 
 LIGAS = """eng.1 eng.2 eng.fa eng.league_cup esp.1 esp.2 esp.copa_del_rey ita.1 ita.2 ita.coppa_italia
 ger.1 ger.2 ger.dfb_pokal fra.1 fra.2 fra.coupe_de_france ned.1 por.1 bel.1 tur.1 sco.1 aut.1 gre.1
@@ -22,10 +22,8 @@ def coincide(kalshi, espn):
     return bool(k) and all(any(w.startswith(p) for w in e) for p in k.split())
 
 def leer(liga, mes):
-    r = requests.get(ESPN.format(liga), params={"dates": mes, "limit": 500}, timeout=30)
-    r.raise_for_status()
     salida = {}
-    for ev in r.json().get("events", []):
+    for ev in red.pedir(ESPN.format(liga), {"dates": mes, "limit": 500}).get("events", []):
         c = ev["competitions"][0]
         L = {x["homeAway"]: x for x in c["competitors"]}
         st = c["status"]["type"]
@@ -52,18 +50,15 @@ def descargar(errores):
     while d <= hoy + timedelta(days=4):
         meses.append(f"{d:%Y%m}")
         d = (d + timedelta(days=32)).replace(day=1)
-    fallos = set()
-    for liga in LIGAS:
-        for mes in meses:
-            clave = f"{liga}:{mes}"
-            if clave in cache["meses"]:
-                continue
-            try:
-                cache["juegos"].update(leer(liga, mes))
-                if mes < f"{hoy - timedelta(days=40):%Y%m}":
-                    cache["meses"].append(clave)
-            except Exception:
-                fallos.add(liga)
+    fallos, listos, limite = set(), set(cache["meses"]), f"{hoy - timedelta(days=40):%Y%m}"
+    faltan = [(liga, mes) for liga in LIGAS for mes in meses if f"{liga}:{mes}" not in listos]
+    for (liga, mes), (nuevos, error) in zip(faltan, red.en_paralelo(lambda x: leer(*x), faltan)):
+        if error:
+            fallos.add(liga)
+            continue
+        cache["juegos"].update(nuevos)
+        if mes < limite:
+            cache["meses"].append(f"{liga}:{mes}")
     if fallos:
         errores.append("Fútbol sin datos completos: " + ", ".join(sorted(fallos)))
     os.makedirs("docs", exist_ok=True)
@@ -156,8 +151,7 @@ def resumen(j, juegos, goles, n, aprendido=None):
     return (f"<details><summary><b>{opciones[mejor]:.0%}</b>{html.escape(mejor)}<small>{html.escape(a)} @ {html.escape(h)} · "
             f"{j['fecha']:%d/%m}</small></summary><p>{texto}</p></details>")
 
-def analizar(eventos, errores, INFO, LOGOS):
-    juegos = descargar(errores)
+def analizar(eventos, juegos, INFO, LOGOS):
     goles, n, prueba, muestras = modelo(juegos)
     proximos = {}
     for j in juegos:
@@ -166,6 +160,14 @@ def analizar(eventos, errores, INFO, LOGOS):
             proximos[id(j)] = [prob(m, lambda i, k: i > k), prob(m, lambda i, k: i == k), prob(m, lambda i, k: i < k)]
     aprendido, nota = aprende.futbol(juegos, muestras, proximos)
     ahora, filas = datetime.now(timezone.utc), []
+    por_codigo, candidatos = {}, []   # eventos por código de partido, y los que son "quién gana" con empate
+    for e in eventos:
+        partes = e.get("event_ticker", "").split("-")
+        if len(partes) > 1:
+            por_codigo.setdefault(partes[1], []).append(e)
+        subs = [m.get("yes_sub_title", "") for m in e.get("markets", [])]
+        if e.get("series_ticker", "").endswith("GAME") and any(s.lower() in ("tie", "draw") for s in subs):
+            candidatos.append((partes, subs))
     for j in juegos:
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
             continue
@@ -175,16 +177,11 @@ def analizar(eventos, errores, INFO, LOGOS):
             LOGOS[h], LOGOS[a] = j["logos"]
             INFO["fut"] = INFO.get("fut", "") + tarjeta
         codigo, partido = None, f"{a} @ {h}"
-        for e in eventos:
-            ms = e.get("markets", [])
-            subs = [m.get("yes_sub_title", "") for m in ms]
-            if (e.get("series_ticker", "").endswith("GAME") and any(s.lower() in ("tie", "draw") for s in subs)
-                    and any(coincide(s, h) for s in subs) and any(coincide(s, a) for s in subs)):
-                partes = e["event_ticker"].split("-")
-                dias = {(j["fecha"] + timedelta(hours=x)).strftime("%y%b%d").upper() for x in (-12, 0, 2)}
-                if partes[1][:7] in dias:
-                    codigo = partes[1]
-                    break
+        dias = {(j["fecha"] + timedelta(hours=x)).strftime("%y%b%d").upper() for x in (-12, 0, 2)}
+        for partes, subs in candidatos:
+            if partes[1][:7] in dias and any(coincide(s, h) for s in subs) and any(coincide(s, a) for s in subs):
+                codigo = partes[1]
+                break
         if not codigo:
             continue
         lh, la = goles(j)
@@ -192,10 +189,7 @@ def analizar(eventos, errores, INFO, LOGOS):
         fiable = n.get(h, 0) >= 10 and n.get(a, 0) >= 10
         LOGOS[h], LOGOS[a] = j["logos"]
         cor = esquinas(juegos, h, a)
-        for e in eventos:
-            partes = e.get("event_ticker", "").split("-")
-            if len(partes) < 2 or partes[1] != codigo:
-                continue
+        for e in por_codigo.get(codigo, []):
             serie = e.get("series_ticker", "")
             for k in e.get("markets", []):
                 bid, ask = float(k.get("yes_bid_dollars") or 0), float(k.get("yes_ask_dollars") or 0)
