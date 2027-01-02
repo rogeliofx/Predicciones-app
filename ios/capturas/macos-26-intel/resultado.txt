@@ -2,3 +2,11 @@
 07:19:28 compilar: 0
 ** TEST BUILD SUCCEEDED **
 07:25:51 listo: iphone
+07:36:36 pruebas: 0
+** TEST EXECUTE SUCCEEDED **
+Test Case '-[Pruebas.Pruebas testAvisosSoloDeFavoritos]' passed (0.065 seconds).
+Test Case '-[Pruebas.Pruebas testEjemploSeMueveAHoy]' passed (0.037 seconds).
+Test Case '-[Pruebas.Pruebas testLeeLosDatos]' passed (0.035 seconds).
+Test Case '-[Pruebas.Pruebas testSorpresasSonPocoProbables]' passed (0.033 seconds).
+Test Case '-[Pruebas.Pruebas testSuscripcion]' passed (8.993 seconds).
+Test Case '-[Pruebas.Pruebas testVariosALaVez]' passed (0.033 seconds).
