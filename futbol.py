@@ -116,6 +116,11 @@ def esquinas(juegos, h, a):
     x, y = media(h), media(a)
     return (x[0] + y[1] + y[0] + x[1]) / 2 if x and y else None
 
+def prob_corners(cor, linea, tipo_linea):
+    """Probabilidad del SÍ. Kalshi usa «greater_or_equal» en «9+ corners»: el 9 también gana."""
+    minimo = math.ceil(linea) if tipo_linea == "greater_or_equal" else math.floor(linea) + 1
+    return 1 - sum(math.exp(-cor) * cor ** i / math.factorial(i) for i in range(minimo))
+
 def resumen(j, juegos, goles, n, aprendido=None):
     """Probabilidades del modelo para un partido, con el mercado más probable."""
     h, a = j["local"], j["visita"]
@@ -208,8 +213,10 @@ def analizar(eventos, juegos, INFO, LOGOS):
                         pick = f"Gana {h if local else a} → SÍ: {h if local else a}"
                 elif serie.endswith("TOTAL") and "1H" not in serie and "TEAM" not in serie and linea is not None:
                     p, tipo = prob(m, lambda i, x: i + x > float(linea)), "Total de goles"
-                elif serie.endswith("CORNERS") and "TEAM" not in serie and "1H" not in serie and linea is not None and cor:
-                    p, tipo = 1 - sum(math.exp(-cor) * cor ** i / math.factorial(i) for i in range(int(float(linea)) + 1)), "Córners"
+                elif serie.endswith("TCORNERS"):
+                    tipo = "Córners de un equipo"   # sin modelo: cor suma los córners de los dos equipos
+                elif serie.endswith("CORNERS") and linea is not None and cor:
+                    p, tipo = prob_corners(cor, float(linea), k.get("strike_type")), "Córners"
                 elif serie.endswith("BTTS"):
                     p, tipo = prob(m, lambda i, x: i > 0 and x > 0), "Ambos anotan"
                 mid = (bid + ask) / 2
