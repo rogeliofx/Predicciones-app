@@ -129,3 +129,16 @@ enum Juntos {
             }
     }
 }
+
+/// Un resultado poco probable, sin llegar a ser casi imposible.
+struct Sorpresa: Identifiable {
+    let partido: Partido
+    let opcion: Partido.Opcion
+    var id: String { partido.id + opcion.nombre }
+
+    static func buscar(_ partidos: [Partido]) -> [Sorpresa] {
+        partidos.flatMap { p in p.resultados.dropFirst().map { Sorpresa(partido: p, opcion: $0) } }
+            .filter { (0.15...0.45).contains($0.opcion.probabilidad) }
+            .sorted { ($0.opcion.probabilidad, $0.id) < ($1.opcion.probabilidad, $1.id) }
+    }
+}

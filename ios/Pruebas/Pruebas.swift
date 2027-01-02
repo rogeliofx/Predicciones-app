@@ -32,6 +32,12 @@ final class Pruebas: XCTestCase {
         }
     }
 
+    func testSorpresasSonPocoProbables() throws {
+        let d = try ejemplo(), v = Sorpresa.buscar(d.partidos)
+        XCTAssertFalse(v.isEmpty)
+        XCTAssertTrue(v.allSatisfy { $0.opcion.nombre != $0.partido.titulo && $0.opcion.probabilidad <= 0.45 })
+    }
+
     func testAvisosSoloDeFavoritos() throws {
         let d = try ejemplo(), p = d.partidos[0]
         let antes = p.fecha.addingTimeInterval(-7200)

@@ -223,6 +223,77 @@ struct PantallaJuntos: View {
     }
 }
 
+// MARK: - Sorpresas posibles y Compara tu pronóstico
+
+struct PantallaSorpresas: View {
+    @Environment(Almacen.self) private var almacen
+    @Environment(Suscripcion.self) private var suscripcion
+    var body: some View {
+        Lista(titulo: "Sorpresas posibles") {
+            Text("Resultados poco probables que aun así pueden ocurrir. Lo normal es que fallen.").foregroundStyle(.secondary)
+            if !suscripcion.esPro {
+                Candado(texto: "Disponible con la suscripción")
+            } else {
+                Rejilla {
+                    ForEach(Sorpresa.buscar(almacen.partidos)) { s in
+                        Tarjeta {
+                            HStack(spacing: 14) {
+                                Porcentaje(valor: s.opcion.probabilidad)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(s.opcion.nombre).font(.headline)
+                                    Text("No ocurre \(Int((100 * (1 - s.opcion.probabilidad)).rounded())) de cada 100 veces").font(.subheadline).foregroundStyle(.orange)
+                                    Text("\(s.partido.visita) en casa de \(s.partido.local) · \(s.partido.fecha.corta)").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        }.accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct PantallaCompara: View {
+    @Environment(Almacen.self) private var almacen
+    @Environment(Suscripcion.self) private var suscripcion
+    @State private var elegido = ""
+    @State private var mio = 50.0
+
+    var body: some View {
+        let lista = almacen.partidos.sorted { $0.fecha < $1.fecha }
+        Lista(titulo: "Compara tu pronóstico") {
+            Text("Elige un partido, di cuánto crees tú y mira en qué te separas de la app.").foregroundStyle(.secondary)
+            if !suscripcion.esPro {
+                Candado(texto: "Disponible con la suscripción")
+            } else {
+                Picker("Partido", selection: $elegido) {
+                    Text("Elige un partido").tag("")
+                    ForEach(lista) { Text("\($0.visita) en casa de \($0.local)").tag($0.id) }
+                }
+                if let p = lista.first(where: { $0.id == elegido }) {
+                    Tarjeta {
+                        Text("¿Cuánto crees tú? \(p.titulo)").font(.headline)
+                        Slider(value: $mio, in: 0...100, step: 1) { Text("Tu porcentaje") }.accessibilityValue("\(Int(mio)) %")
+                        Barra(nombre: "Tú", valor: mio / 100)
+                        Barra(nombre: "La app", valor: p.probabilidad, destacada: true)
+                        Text(comentario(p)).foregroundStyle(.secondary)
+                    }
+                    Rejilla {
+                        Lineas(titulo: "A favor de \(p.equipo)", lineas: p.favor)
+                        Lineas(titulo: "En contra", lineas: p.contra)
+                    }
+                }
+            }
+        }
+    }
+
+    private func comentario(_ p: Partido) -> String {
+        let d = Int((mio - 100 * p.probabilidad).rounded())
+        if abs(d) <= 5 { return "Pensáis casi lo mismo." }
+        return "Tú le das \(abs(d)) puntos \(d > 0 ? "más" : "menos"). Revisa los datos de abajo: la app no cuenta lesiones ni alineaciones."
+    }
+}
+
 // MARK: - Equipos
 
 struct PantallaEquipos: View {
@@ -319,6 +390,10 @@ struct PantallaMas: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Explora") {
+                    NavigationLink("Sorpresas posibles") { PantallaSorpresas() }
+                    NavigationLink("Compara tu pronóstico") { PantallaCompara() }
+                }
                 Section("¿Acierta?") {
                     NavigationLink("Aciertos recientes") { PantallaAciertos() }
                     NavigationLink("Calidad de los porcentajes") { PantallaCalidad() }
