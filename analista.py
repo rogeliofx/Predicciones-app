@@ -58,11 +58,13 @@ def veredicto(f):
     estado = f.get("estado", "en prueba")
     if estado == "no pasa":
         return "NO OPERAR", "este tipo de mercado no pasa el control de calidad", ventaja
+    if estado.startswith("solo Kalshi"):
+        return "NO OPERAR", "los datos de equipos no han aportado nada en este mercado", ventaja
     if abs(f["equipos"] - f["mid"]) > .15:
         return "NO OPERAR", "el estudio difiere demasiado del mercado; puede haber algo que la app no ve", ventaja
     if ventaja < .03:
         return "NO OPERAR", "el precio no deja margen suficiente", ventaja
-    if estado == "mejora a Kalshi" and f["comb"] > costo(f["precio"]):
+    if estado == "mejora a Kalshi" and f["comb"] - costo(f["precio"]) >= .03:
         return "CANDIDATA", "hay margen y el modelo ha mejorado al mercado en partidos recientes", ventaja
     return "SOLO EN SIMULACIÓN", "hay margen según el estudio, pero el modelo aún no lo ha demostrado", ventaja
 

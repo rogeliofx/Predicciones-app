@@ -6,11 +6,13 @@ def rasgos(juegos, cfg):
     """Para cada partido, datos conocidos ANTES de jugarse."""
     elo, ultimo, temporada, duelos, filas = {}, {}, {}, {}, []
     margenes, tipico, vistos = {}, 0.0, 0
+    encogido = {}
     media = lambda v: (sum(v) + 1) / (len(v) + 2)
     for j in juegos:
         h, a = j["local"], j["visita"]
         for e in (h, a):
-            if e in ultimo and (j["fecha"] - ultimo[e]).days > 60:   # nueva temporada
+            if e in ultimo and (j["fecha"] - ultimo[e]).days > 60 and encogido.get(e) != ultimo[e]:   # nueva temporada
+                encogido[e] = ultimo[e]
                 temporada[e] = []
                 elo[e] = 1500 + (elo.get(e, 1500) - 1500) * .7
         ventaja = 0 if j.get("neutral") else cfg["local"]

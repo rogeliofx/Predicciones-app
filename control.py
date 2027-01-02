@@ -52,7 +52,16 @@ def evaluar(h):
             peso = mejor(antes)
         if partidos >= MINIMO:
             dif = brier(peso, despues) - brier(1, despues)
-            estado = ("solo Kalshi (los equipos no aportan)" if peso == 1 else "mejora a Kalshi" if dif < -.001
+            # mejora solo si es clara: por partido, más allá de dos errores estándar
+            por_partido = {}
+            for x in despues:
+                d = (peso * x["m"] + (1 - peso) * x["e"] - x["r"]) ** 2 - (x["m"] - x["r"]) ** 2
+                por_partido.setdefault(x["g"], []).append(d)
+            d = [sum(v_) / len(v_) for v_ in por_partido.values()]
+            media = sum(d) / len(d)
+            se = (sum((z - media) ** 2 for z in d) / max(len(d) - 1, 1) / len(d)) ** .5
+            estado = ("solo Kalshi (los equipos no aportan)" if peso == 1 else
+                      "mejora a Kalshi" if dif < -.001 and media + 2 * se < 0
                       else "igual que Kalshi" if dif <= .001 else "no pasa")
         info[clave] = dict(n=len(v), partidos=partidos, app=brier(peso, despues), kalshi=brier(1, despues),
                            equipos=brier(0, despues), peso=peso, estado=estado)
@@ -68,8 +77,8 @@ def aplicar(filas, errores):
         f["estado"] = x["estado"] if x else "en prueba"
         t = f.get("ticker")
         if t and f.get("equipos") is not None and "→ SÍ:" in f["pick"] and f["fecha"] > ahora:
-            h.setdefault(t, dict(l=f["liga"], t=f["tipo"], g=f"{f['partido']}|{f['fecha'].date()}",
-                                 f=f["fecha"].isoformat(), m=f["mid"], e=f["equipos"], r=None))
+            h[t] = dict(l=f["liga"], t=f["tipo"], g=f"{f['partido']}|{f['fecha'].date()}",
+                                 f=f["fecha"].isoformat(), m=f["mid"], e=f["equipos"], r=None)
     guardar(h)
     filas_html = "".join(
         f"<li><strong>{html.escape(l)} · {html.escape(t)}: {x['estado']}</strong><small>{x['n']} mercados de {x['partidos']} partidos · "

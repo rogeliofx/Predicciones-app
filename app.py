@@ -14,6 +14,7 @@ import aprende
 import control
 import vivo
 import analista
+import oficina
 import fuentes
 
 # segmento -> (primer período, último); None = partido completo
@@ -216,7 +217,8 @@ def analizar(liga, cfg, juegos, eventos):
     pref = "KX" + cfg["serie"]
     mios = [e for e in eventos if e.get("series_ticker", "").startswith(pref)]
     ganador = [m for e in mios if e["series_ticker"] == pref + "GAME" for m in e.get("markets", [])]
-    ahora, filas = datetime.now(timezone.utc), []
+    ahora, filas, usados = datetime.now(timezone.utc), [], set()
+    ganador.sort(key=lambda m: m.get("event_ticker", ""))
     for j in juegos:
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
             continue
@@ -226,7 +228,7 @@ def analizar(liga, cfg, juegos, eventos):
         codigo, nombres = None, {}
         for g in ganador:
             c = g["event_ticker"].split("-")[1]
-            if base.fecha_ticker(g["event_ticker"]) != dia:
+            if c in usados or base.fecha_ticker(g["event_ticker"]) != dia:
                 continue
             n = {}
             for x in ganador:
@@ -239,6 +241,7 @@ def analizar(liga, cfg, juegos, eventos):
                 break
         if not codigo:
             continue
+        usados.add(codigo)
         for e in mios:
             partes = e.get("event_ticker", "").split("-")
             if len(partes) < 2 or partes[1] != codigo:
@@ -278,6 +281,8 @@ def estimar(sufijo, k, j, nombres, modelos):
     sub, linea = k.get("yes_sub_title", ""), k.get("floor_strike")
     equipo = next((eq for eq, n in nombres.items() if n.lower() in sub.lower()), None)
     mu = h - a if equipo == j["local"] else a - h
+    if tipo == "RFI":
+        return mayor(.5, h + a, st), etiqueta
     if tipo in ("GAME", "WINNER") and equipo:
         return mayor(0 if seg == "" else .5, mu, sm if equipo == j["local"] else [-e for e in sm]), etiqueta
     if tipo == "SPREAD" and equipo and linea is not None:
@@ -333,7 +338,7 @@ function buscar(){const t=limpio(q.value.trim());
  document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
 bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver(location.hash.slice(1)||'estudio');
 bts.forEach(b=>b.addEventListener('click',()=>location.hash=b.dataset.s));
-const carga=Date.now(), recargar=()=>{if(!q.value&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
+const carga=Date.now(), recargar=()=>{if(!q.value&&!document.querySelector('details[open]')&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
 setInterval(recargar,60000); document.addEventListener('visibilitychange',()=>{if(!document.hidden)recargar()});
 </script>"""
 
@@ -347,10 +352,10 @@ def combos(favoritos):
     for legs in (mejores[:2], mejores[:3], mejores[3:6]):
         if len(legs) < 2:
             continue
-        prob, precio = math.prod(final(f) for f in legs), math.prod(f["precio"] for f in legs)
+        prob, precio = math.prod(final(f) for f in legs), math.prod(analista.costo(f["precio"]) for f in legs)
         lista = "".join(f"<br>• {html.escape(f['pick'].split(': ')[-1])} ({final(f):.0%}) · {html.escape(f['partido'])}" for f in legs)
         salida.append(f"<li><b>{prob:.0%}</b>Combo de {len(legs)}<small>{lista}<br>Pasan todos: {prob:.0%} · falla alguno: {1 - prob:.0%}"
-                      f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (antes de comisiones; confirma el precio real en Kalshi)</small></li>")
+                      f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (con comisión estimada; confirma el precio real en Kalshi)</small></li>")
     return "".join(salida) or "<li>No hay suficientes favoritos fiables hoy</li>"
 
 def ganador(lst):
@@ -366,6 +371,20 @@ def ganador(lst):
     return "<p><strong>Resultado (porcentaje compuesto):</strong> " + " · ".join(
         f"{html.escape(k)} {x / total:.0%}" for k, x in sorted(v.items(), key=lambda kv: -kv[1])) + "</p>"
 
+def recordar(nuevo, ruta="docs/previo.json", horas=12):
+    try:
+        with open(ruta, encoding="utf-8") as fh:
+            guardado = json.load(fh)
+    except Exception:
+        guardado = {}
+    ahora = time.time()
+    guardado = {k: v for k, v in guardado.items() if ahora - v[1] < horas * 3600}
+    guardado.update({k: [v, ahora] for k, v in nuevo.items()})
+    os.makedirs("docs", exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump(guardado, fh, ensure_ascii=False)
+    return {k: v[0] for k, v in guardado.items()}
+
 def en_vivo(filas):
     """Script de la pestaña En vivo, con el porcentaje previo de cada partido."""
     previo = {}
@@ -373,6 +392,7 @@ def en_vivo(filas):
         texto = ganador([f for f in filas if f["partido"] == partido])
         if texto:
             previo[partido] = html.unescape(re.sub("<[^>]+>", "", texto)).split(": ", 1)[-1]
+    previo = recordar(previo)
     ligas = [(k, base.LIGAS[k]["ruta"]) for k in CFG] + [("Fútbol", "soccer/" + c) for c in futbol.LIGAS]
     return vivo.guion(ligas, previo)
 
@@ -411,8 +431,8 @@ def pagina(filas, errores):
             f'<h1><img src="icono.png" alt="">Pro Edge <span>AI</span></h1><p>Actualizado {hoy}. El número grande es la conclusión de la app: datos de los equipos combinados con Kalshi (sin modelo, solo Kalshi). No hay garantías.</p>'
             f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
             '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button><button data-s="nfl">NFL</button><button data-s="nba">NBA</button><button data-s="mlb">MLB</button><button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
-            '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
-            f'<section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
+            '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button><button data-s="oficina">🏢 Oficina</button></nav>'
+            f'<section id="oficina">{INFO.get("oficina", "")}</section><section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
             f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION}{en_vivo(filas)}</html>')
 
 APRENDIDO = {}
@@ -572,12 +592,14 @@ def papel(ops, jugados, ruta="docs/papel.json"):
             f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.</small></li></ul>")
 
 def main():
+    inicio = time.time()
     filas, errores, jugados, ops, calidad = [], [], [], [], []
     por_liga = {}
     try:
         eventos = eventos_kalshi()
     except requests.RequestException as e:
-        eventos = []; errores.append(f"Kalshi no respondió: {e}")
+        print("Kalshi no respondió; se conserva la página anterior:", e)
+        return
     for liga, cfg in CFG.items():
         try:
             juegos = descargar(base.LIGAS[liga]["ruta"])
@@ -636,6 +658,7 @@ def main():
     mejor = max(ops, key=lambda o: o["edge"], default=None)
     INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
                        if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")
+    INFO["oficina"] = oficina.seccion(filas, errores, time.time() - inicio)
     os.makedirs("docs", exist_ok=True)
     with open("docs/icono.png", "wb") as fh:
         fh.write(base64.b64decode(ICONO))
