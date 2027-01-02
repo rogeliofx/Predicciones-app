@@ -11,9 +11,15 @@ html.cerrada{overflow:hidden}html.cerrada #cerradura{display:block}#cerradura im
 <script>try{if(localStorage.getItem('proedge-faceid')&&window.PublicKeyCredential){const a=sessionStorage.getItem('proedge-abierto');
 if(a===null||(a!=='0'&&Date.now()-a>60000))document.documentElement.classList.add('cerrada')}}catch(e){}</script>"""
 
+# escrito en la propia página, encima del menú: así se ve aunque algo falle después
+BOTON = ('<div id="face"><button id="botonface">🔓 Abrir con Face ID · Activar</button><p id="avisoface" role="status" hidden></p>'
+         '<small id="notaface">Solo oculta la app en este dispositivo. La página sigue siendo pública para quien tenga el enlace.</small></div>')
+
 GUION = """<script>
-(()=>{const CLAVE='proedge-faceid', ABIERTO='proedge-abierto', OFERTA='proedge-faceid-oferta', raiz=document.documentElement;
-if(!window.PublicKeyCredential)return;
+(()=>{const CLAVE='proedge-faceid', ABIERTO='proedge-abierto', raiz=document.documentElement;
+const [boton,aviso,nota]=['botonface','avisoface','notaface'].map(i=>document.getElementById(i));
+if(!window.PublicKeyCredential||!navigator.credentials){
+ boton.onclick=()=>{aviso.textContent='Este navegador no permite usar Face ID en páginas web. Abre la página con Safari, o actualiza iOS.';aviso.hidden=false};return}
 const azar=n=>crypto.getRandomValues(new Uint8Array(n)), texto=b=>btoa(String.fromCharCode(...new Uint8Array(b))), bytes=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
 const poner=(id,html)=>{const d=document.createElement('div');d.id=id;d.innerHTML=html;return d};
 const puerta=poner('cerradura','<img src="icono.png" alt=""><p><strong>Pro Edge AI está bloqueada</strong></p><button id="abrirface">Abrir con Face ID</button><div id="ayudaface" hidden><p>No se pudo abrir. Inténtalo otra vez.</p><button id="nuevaface">Volver a configurar Face ID</button></div>');
@@ -40,20 +46,15 @@ document.addEventListener('visibilitychange',()=>{if(!activo())return;
  if(!cerrada()&&t!=='0'&&Date.now()-t>60000)raiz.classList.add('cerrada');
  if(cerrada())intentar(pedir,true);else sessionStorage.setItem(ABIERTO,'0')});
 if(cerrada())intentar(pedir,true);else if(activo())sessionStorage.setItem(ABIERTO,'0');
-PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(hay=>{
- if(!hay&&!activo())return;
- const pie=poner('pieface','<button></button><p hidden></p>'), boton=pie.firstChild, aviso=pie.lastChild;
- document.querySelector('footer').before(pie); pie.style.textAlign='center'; pie.style.marginTop='36px';
- const pintar=()=>boton.textContent=activo()?'🔒 Face ID activado · Quitar':'🔓 Abrir con Face ID · Activar';
- const activar=async()=>{aviso.hidden=true;try{await crear();sessionStorage.setItem(ABIERTO,'0');oferta?.remove()}catch(e){aviso.textContent='No se activó Face ID. La app sigue abriéndose como siempre.';aviso.hidden=false}pintar()};
- boton.onclick=()=>{if(activo()){localStorage.removeItem(CLAVE);pintar()}else activar()};
- pintar();
- let oferta=null;   // se ofrece una sola vez, y solo en la app de la pantalla de inicio
- if(navigator.standalone&&!activo()&&!localStorage.getItem(OFERTA)){
-  oferta=poner('ofertaface','<ul><li><strong>¿Quieres abrir la app con Face ID?</strong><small>Solo la oculta en este dispositivo. La página sigue siendo pública para quien tenga el enlace.</small><button>Activar</button><button>Ahora no</button></li></ul>');
-  document.querySelector('nav').before(oferta);
-  const [si,no]=oferta.querySelectorAll('button'), visto=()=>localStorage.setItem(OFERTA,'1');
-  si.onclick=()=>{visto();activar().then(()=>{if(!activo()){oferta.remove();pie.scrollIntoView()}})}; no.onclick=()=>{visto();oferta.remove()}}
-}).catch(()=>{});
+const pintar=()=>{boton.textContent=activo()?'🔒 Face ID activado · Quitar':'🔓 Abrir con Face ID · Activar';nota.hidden=activo()};
+// el botón se ve siempre; si algo lo impide, dice qué es
+const motivo=e=>({NotAllowedError:'Se canceló o el dispositivo no lo permitió. Comprueba en Ajustes que Face ID y las contraseñas de iCloud estén activados, e inténtalo otra vez.',
+ SecurityError:'Este navegador no lo permite en esta página. Ábrela con Safari.',NotSupportedError:'Este dispositivo no admite Face ID en páginas web.'}[e.name]||'Algo falló al activarlo.')+` La app sigue abriéndose como siempre. (Código: ${e.name||'desconocido'})`;
+boton.onclick=async()=>{aviso.hidden=true;
+ if(activo()){localStorage.removeItem(CLAVE);pintar();return}
+ if(ocupado)return;ocupado=true;
+ try{await crear();sessionStorage.setItem(ABIERTO,'0')}catch(e){aviso.textContent=motivo(e);aviso.hidden=false}finally{ocupado=false}
+ pintar()};
+pintar();
 })();
 </script>"""
