@@ -352,7 +352,14 @@ details{background:#0a100c;border:1px solid #1b3a24;border-radius:16px;padding:0
 summary{font-weight:600;padding:14px 0;color:#4cf06a}
 a{color:#4cf06a}
 img{width:38px;height:38px;object-fit:contain;vertical-align:middle;margin-right:8px;background:#fff;border-radius:50%;padding:3px;box-sizing:border-box}
-nav{position:sticky;top:0;background:#050805;padding:8px 0}
+nav{position:sticky;top:0;z-index:2;background:#050805;padding:8px 0}
+.menu{display:flex;gap:6px;margin-top:8px}
+.menu[hidden]{display:none}
+.menu button{flex:1 1 auto;min-width:0;min-height:44px;margin:0;padding:0 4px;border-radius:14px;white-space:nowrap}
+.sub{overflow-x:auto;scrollbar-width:none}
+section{scroll-margin-top:180px}
+.sub::-webkit-scrollbar{display:none}
+.sub button{flex:1 0 auto;padding:0 14px}
 input{box-sizing:border-box;width:100%;font-size:17px;padding:14px;border-radius:14px;border:2px solid #39e056;background:#0e1611;color:#eef6f0}
 button{font-size:15px;margin:8px 6px 0 0;padding:10px 14px;border-radius:20px;border:1px solid #1f4a2c;background:#0e1f13;color:#4cf06a;font-weight:600}
 button.on{background:#39e056;color:#04120a}
@@ -360,15 +367,21 @@ footer{text-align:center;margin:36px 0 12px;color:#93ab9a}
 footer img{width:64px;height:64px;border-radius:16px;padding:0;display:block;margin:0 auto 8px;background:none}
 </style>"""
 GUION = """<script>
-const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button')], q=document.getElementById('q');
-function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.toggle('on',b.dataset.s===id))}
+const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button[data-s]')], grupos=[...document.querySelectorAll('button[data-g]')], subs=[...document.querySelectorAll('.sub')], nav=document.querySelector('nav'), q=document.getElementById('q');
+function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.toggle('on',b.dataset.s===id));
+ grupo((subs.find(s=>s.querySelector(`[data-s="${id}"]`))||{dataset:{}}).dataset.de)}
+function grupo(g){subs.forEach(s=>s.hidden=s.dataset.de!==g);grupos.forEach(b=>b.classList.toggle('on',b.dataset.g===g))}
+// al cambiar de pestaña, su título queda justo debajo del menú
+function subir(){const s=secs.find(x=>!x.hidden), alto=s.getBoundingClientRect().top-nav.offsetHeight; if(alto<0)scrollBy(0,alto)}
 const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const fichas=[...document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details')].map(d=>[d,limpio(d.querySelector('summary').textContent)]);
 function buscar(){const t=limpio(q.value.trim()), pocas=fichas.filter(x=>x[1].includes(t)).length<=12;
- if(t){ver('equipos');['nfl','nba','mlb','estudio'].forEach(i=>document.getElementById(i).hidden=false);document.getElementById('fut').hidden=false} else ver('estudio');
+ if(t){ver('equipos');grupo();bts.forEach(b=>b.classList.remove('on'));['nfl','nba','mlb','estudio'].forEach(i=>document.getElementById(i).hidden=false);document.getElementById('fut').hidden=false} else ver('estudio');
  fichas.forEach(([d,texto])=>{const hay=texto.includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay&&pocas})}
-bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver(location.hash.slice(1)||'estudio');
-bts.forEach(b=>b.addEventListener('click',()=>location.hash=b.dataset.s));
+bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s);subir()});
+// Ligas y Más abren la primera pestaña de su grupo
+grupos.forEach(b=>b.onclick=()=>subs.find(s=>s.dataset.de===b.dataset.g).querySelector('button').click()); q.oninput=buscar; ver(location.hash.slice(1)||'estudio');
+bts.forEach(b=>b.addEventListener('click',()=>history.replaceState(null,'','#'+b.dataset.s)));
 const carga=Date.now(), recargar=()=>{if(!q.value&&!document.querySelector('details[open]')&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
 // el contenido de cada partido o equipo se descarga solo al abrirlo
 const piezas={}, traer=n=>piezas[n]??=fetch(`partidos/${n}.json?v=__VERSION__`).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).catch(e=>{delete piezas[n];throw e});
@@ -502,8 +515,9 @@ def pagina(filas, errores):
             f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Pro Edge AI</title><meta name="apple-mobile-web-app-title" content="Pro Edge AI"><meta name="theme-color" content="#07110b"><link rel="apple-touch-icon" href="icono.png"><link rel="icon" href="icono.png">{ESTILO}'
             f'<h1><img src="icono.png" alt="">Pro Edge <span>AI</span></h1><p>Actualizado {hoy}. El número grande es la conclusión de la app: datos de los equipos combinados con Kalshi (sin modelo, solo Kalshi). No hay garantías.</p>'
             f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
-            '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button><button data-s="nfl">NFL</button><button data-s="nba">NBA</button><button data-s="mlb">MLB</button><button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
-            '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
+            '<div class="menu"><button data-s="estudio">Hoy</button><button data-s="vivo">En vivo</button><button data-g="ligas">Ligas</button><button data-s="combo">Combos</button><button data-g="mas">Más</button></div>'
+            '<div class="menu sub" data-de="ligas" hidden><button data-s="nfl">NFL</button><button data-s="nba">NBA</button><button data-s="mlb">MLB</button><button data-s="fut">Fútbol</button><button data-s="equipos">Equipos</button></div>'
+            '<div class="menu sub" data-de="mas" hidden><button data-s="valor">Valor</button><button data-s="prob">Más probables</button><button data-s="hist">Aciertos</button><button data-s="gana">Mayor ganancia</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="calidad">Calidad</button></div></nav>'
             f'<section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
             f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION.replace("__VERSION__", VERSION)}{en_vivo(filas)}</html>')
 
