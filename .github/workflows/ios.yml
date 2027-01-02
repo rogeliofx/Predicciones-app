@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compilar:
-    runs-on: xcode-27   # Apple exigirá el SDK de iOS 27 desde abril de 2027
+    runs-on: macos-26   # antes de abril de 2027, pasar a xcode-27: Apple exigirá el SDK de iOS 27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
