@@ -179,7 +179,7 @@ def prob_corners(cor, linea, tipo_linea):
     return 1 - sum(math.exp(-cor) * cor ** i / math.factorial(i) for i in range(minimo))
 
 def resumen(j, juegos, goles, n, aprendido=None, totales=None):
-    """Probabilidades del modelo para un partido, con el mercado más probable."""
+    """Probabilidades del modelo para un partido: (la más alta, su tarjeta)."""
     h, a = j["local"], j["visita"]
     if n.get(h, 0) < 10 or n.get(a, 0) < 10:
         return None
@@ -216,7 +216,9 @@ def resumen(j, juegos, goles, n, aprendido=None, totales=None):
     else:
         texto += "<br>Córners: sin datos suficientes"
     mejor = max(opciones, key=opciones.get)
-    return (f"<details><summary><b>{opciones[mejor]:.0%}</b>{html.escape(mejor)}<small>{html.escape(a)} @ {html.escape(h)} · "
+    partido = html.escape(f"{a} @ {h}")
+    return opciones[mejor], (f'<details data-k="{partido}">'
+            f"<summary><b>{opciones[mejor]:.0%}</b>{html.escape(mejor)}<small>{partido} · "
             f"{j['fecha']:%d/%m}</small></summary><p>{texto}</p></details>")
 
 def analizar(eventos, juegos, INFO, LOGOS):
@@ -228,7 +230,7 @@ def analizar(eventos, juegos, INFO, LOGOS):
             m = poisson(*goles(j))
             proximos[id(j)] = [prob(m, lambda i, k: i > k), prob(m, lambda i, k: i == k), prob(m, lambda i, k: i < k)]
     aprendido, nota = aprende.futbol(juegos, muestras, proximos)
-    ahora, filas = datetime.now(timezone.utc), []
+    ahora, filas, tarjetas = datetime.now(timezone.utc), [], []
     por_codigo, candidatos = {}, []   # eventos por código de partido, y los que son "quién gana" con empate
     for e in eventos:
         partes = e.get("event_ticker", "").split("-")
@@ -244,7 +246,7 @@ def analizar(eventos, juegos, INFO, LOGOS):
         tarjeta = resumen(j, juegos, goles, n, aprendido.get(id(j)), totales)
         if tarjeta:
             LOGOS[h], LOGOS[a] = j["logos"]
-            INFO["fut"] = INFO.get("fut", "") + tarjeta
+            tarjetas.append(tarjeta)
         codigo, partido = None, f"{a} @ {h}"
         dias = {(j["fecha"] + timedelta(hours=x)).strftime("%y%b%d").upper() for x in (-12, 0, 2)}
         for partes, subs in candidatos:
@@ -312,6 +314,7 @@ def analizar(eventos, juegos, INFO, LOGOS):
                                                 f"{la:.2f} {html.escape(a)}"
                                                 + (f" · córners esperados {cor:.1f}" if cor else "") + "</p>" + "".join(
             f"<p><strong>{html.escape(eq)}</strong><br>Últimos 5: {forma(juegos, eq)}</p>" for eq in (h, a)))
+    INFO["fut"] = "".join(t for _, t in sorted(tarjetas, key=lambda x: -x[0]))
     calidad = "<p>Fútbol: datos insuficientes.</p>"
     if prueba:
         calidad = (f"<ul><li><strong>Fútbol (90 minutos)</strong><small>{len(prueba)} partidos · acierto del resultado "
