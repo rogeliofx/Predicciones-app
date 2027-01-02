@@ -17,6 +17,7 @@ import vivo
 import combos as calculadora_combos
 import combos_dia
 import analista
+import experto
 import fuentes
 import red
 
@@ -125,10 +126,13 @@ def eventos_kalshi():
 
 INFO = {}
 
+BAJAS = {}
+
 def lesionados(ruta):
     d = red.pedir(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/injuries")
+    BAJAS[ruta] = experto.leer_bajas(d)
     return {t.get("displayName"): [f"{i['athlete']['displayName']} ({i.get('status', '?')})"
-            for i in t.get("injuries", [])] for t in d.get("injuries", [])}
+            for i in t.get("injuries", []) if i.get("status") != "Active"] for t in d.get("injuries", [])}
 
 def forma(juegos, equipo, lado):
     res = []
@@ -190,12 +194,13 @@ def pedir_plantilla(ruta, ident):
     except Exception:
         return "<br>no disponible"
 
-def detalles(ruta, ident):
+def detalles(ruta, ident, clave=None):
     """Datos extra del partido. Cada bloque se omite si ESPN no lo trae."""
     try:
         d = red.pedir(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/summary", {"event": ident})
     except Exception:
         return ""
+    experto.guardar_cuotas(clave, d)
     e, partes = html.escape, []
     def bloque(titulo, fn):
         try:
@@ -219,7 +224,8 @@ def contexto(liga, juegos, lesiones):
     ahora, cache, ruta = datetime.now(timezone.utc), {}, base.LIGAS[liga]["ruta"]
     proximos = [j for j in juegos if j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)]
     red.en_paralelo(lambda i: plantilla(ruta, i), {i for j in proximos for i, _ in j.get("equipos", {}).values() if i})
-    extras = [x for x, _ in red.en_paralelo(lambda j: detalles(ruta, j.get("id")), proximos)]
+    extras = [x for x, _ in red.en_paralelo(
+        lambda j: detalles(ruta, j.get("id"), (liga, j["fecha"], f"{j['visita']} @ {j['local']}")), proximos)]
     for j, extra in zip(proximos, extras):
         for eq, (ident, url) in j.get("equipos", {}).items():
             LOGOS[eq] = url
@@ -327,7 +333,9 @@ def detalle_precio(f):
     if f["modelo"]:
         aviso = " ⚠️ muy distinto a Kalshi: revisa lesiones" if abs(f["equipos"] - f["mid"]) > .10 else ""
         aviso += f" · calidad: {f.get('estado', 'en prueba')}"
-        extra = f"app {final(f):.0%} · equipos {f['equipos']:.0%} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
+        propio = f"analista {f['equipos']:.0%}" if f.get("experto") else f"equipos {f['equipos']:.0%}"
+        casas = f" · casas {f['casas']:.0%}" if f.get("casas") is not None else ""
+        extra = f"app {final(f):.0%} · {propio}{casas} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
     return extra
 
@@ -541,6 +549,8 @@ def final(f):
     """Datos de equipos combinados con Kalshi; sin modelo, solo Kalshi."""
     if f.get("equipos") is None:
         return f["mid"]
+    if f.get("experto"):
+        return experto.final(f)
     w = f.get("peso", control.PESO_INICIAL)
     return w * f["mid"] + (1 - w) * f["equipos"]
 
@@ -684,6 +694,7 @@ def main():
     grupo = ThreadPoolExecutor(12)
     t_eventos, t_futbol = grupo.submit(eventos_kalshi), grupo.submit(futbol.descargar, errores)
     t_juegos = {liga: grupo.submit(descargar, liga) for liga in CFG}
+    t_ia = grupo.submit(experto.leer_ia, errores)
     t_lesiones = {liga: grupo.submit(lesionados, base.LIGAS[liga]["ruta"]) for liga in CFG}
     try:
         eventos = t_eventos.result()
@@ -708,6 +719,11 @@ def main():
             por_liga[liga] = juegos
             probs, nota = aprende.entrenar(liga, juegos, base.LIGAS[liga])
             APRENDIDO.update(probs)
+            if liga in experto.LIGAS:
+                try:   # si falla, queda el método anterior
+                    APRENDIDO.update(experto.analizar(liga, base.LIGAS[liga]["ruta"], juegos, BAJAS.get(base.LIGAS[liga]["ruta"], {}), t_ia.result()))
+                except Exception as e:
+                    errores.append(f"{liga}: analista experto no disponible ({type(e).__name__})")
             o, c = valor_y_calibracion(liga, juegos, filas)
             ops += o
             calidad += [c, nota]
@@ -721,7 +737,10 @@ def main():
     except Exception as e:
         errores.append(f"Fútbol: error {type(e).__name__}")
     combinar(filas, dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}))
-    INFO["control"] = control.aplicar(filas, errores)
+    for f in filas:
+        experto.mezclar(f)
+    experto.publicar(filas)
+    INFO["control"] = control.aplicar(filas, errores, final)
     for f in filas:
         f["comb"] = final(f)
     INFO["historial"] = registro(filas, jugados)

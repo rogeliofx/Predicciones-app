@@ -38,6 +38,8 @@ def liquidar(h, errores):
     except Exception as e:
         errores.append(f"Control de calidad sin resultados nuevos ({type(e).__name__})")
 
+EXPERTO = " · analista experto"   # el ganador con el análisis nuevo se mide aparte del método anterior
+
 def apartado(t, x):
     """Predicciones de fútbol guardadas con un cálculo erróneo: se conservan, pero no cuentan para la nota ni el peso."""
     serie = t.split("-")[0]
@@ -52,25 +54,28 @@ def evaluar(h):
     grupos = {}
     for t, x in h.items():
         if x["r"] is not None and not apartado(t, x):
-            grupos.setdefault((x["l"], x["t"]), []).append(x)
+            grupos.setdefault((x["l"], x["t"] + (EXPERTO if "p" in x else "")), []).append(x)
     info = {}
     for clave, v in grupos.items():
         v.sort(key=lambda x: x["f"])
         partidos = len({x["g"] for x in v})
-        brier = lambda w, t: sum((w * x["m"] + (1 - w) * x["e"] - x["r"]) ** 2 for x in t) / len(t)
+        # el analista experto guarda su porcentaje final (p); sus pesos salen de miles de partidos y no se tocan con pocos
+        fijo = clave[1].endswith(EXPERTO)
+        app = lambda w, x: x["p"] if fijo and w not in (0, 1) else w * x["m"] + (1 - w) * x["e"]
+        brier = lambda w, t: sum((app(w, x) - x["r"]) ** 2 for x in t) / len(t)
         mejor = lambda t: min((i / 10 for i in range(11)), key=lambda w: brier(w, t))
         # el peso se elige con los primeros 70% y se juzga con los 30% más recientes
         corte = int(len(v) * .7)
         antes, despues = v[:corte] or v, v[corte:] or v
         peso, estado = PESO_INICIAL, "en prueba"
-        if partidos >= 2 * MINIMO:
+        if partidos >= 2 * MINIMO and not fijo:
             peso = mejor(antes)
         if partidos >= MINIMO:
             dif = brier(peso, despues) - brier(1, despues)
             # mejora solo si es clara: por partido, más allá de dos errores estándar
             por_partido = {}
             for x in despues:
-                d = (peso * x["m"] + (1 - peso) * x["e"] - x["r"]) ** 2 - (x["m"] - x["r"]) ** 2
+                d = (app(peso, x) - x["r"]) ** 2 - (x["m"] - x["r"]) ** 2
                 por_partido.setdefault(x["g"], []).append(d)
             d = [sum(v_) / len(v_) for v_ in por_partido.values()]
             media = sum(d) / len(d)
@@ -82,12 +87,12 @@ def evaluar(h):
                            equipos=brier(0, despues), peso=peso, estado=estado)
     return info
 
-def aplicar(filas, errores):
+def aplicar(filas, errores, final):
     h = cargar()
     liquidar(h, errores)
     info, ahora = evaluar(h), datetime.now(timezone.utc)
     for f in filas:
-        x = info.get((f["liga"], f["tipo"]))
+        x = info.get((f["liga"], f["tipo"] + (EXPERTO if f.get("experto") else "")))
         f["peso"] = x["peso"] if x else PESO_INICIAL
         f["estado"] = x["estado"] if x else "en prueba"
         t = f.get("ticker")
@@ -98,13 +103,15 @@ def aplicar(filas, errores):
             h[t] = dict(l=f["liga"], t=f["tipo"], g=f"{f['partido']}|{f['fecha'].date()}",
                         f=f["fecha"].isoformat(), m=f["mid"], e=f["equipos"], r=None,
                         m0=x["m0"] if "m0" in x else x["m"], p0=x.get("p0"), v0=x.get("v0"), v=ahora.isoformat())
+            if f.get("experto"):   # cada pieza por separado, para saber cuál acierta más
+                h[t].update(p=round(final(f), 4), d=round(f["datos"], 4), c=f["casas"], i=f["ia"])
             if f["tipo"] == "Córners":
                 h[t]["calc"] = 2   # versión del cálculo: las de antes quedan apartadas
     guardar(h)
     filas_html = "".join(
         f"<li><strong>{html.escape(l)} · {html.escape(t)}: {x['estado']}</strong><small>{x['n']} mercados de {x['partidos']} partidos · "
         f"error (menor es mejor): app {x['app']:.4f} · Kalshi {x['kalshi']:.4f} · solo equipos {x['equipos']:.4f}<br>"
-        f"Peso de Kalshi usado: {x['peso']:.0%}</small></li>" for (l, t), x in sorted(info.items()))
+        f"{'Kalshi 40%, casas de apuestas 40% y analista 20%; sin casas, Kalshi 80%' if t.endswith(EXPERTO) else 'Peso de Kalshi usado: ' + format(x['peso'], '.0%')}</small></li>" for (l, t), x in sorted(info.items()))
     apartadas = sum(apartado(t, x) for t, x in h.items())
     pendientes = sum(x["r"] is None and not x.get("nulo") and not apartado(t, x) for t, x in h.items())
     return (f"<h2>Control de calidad por mercado</h2><p>{pendientes} predicciones esperando resultado. "

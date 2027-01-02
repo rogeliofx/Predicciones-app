@@ -1,7 +1,7 @@
 """Estudio automático de cada partido: factores, estudio propio, precio y veredicto."""
 import html
 from datetime import datetime, timezone
-import equipos
+import equipos, experto
 
 def costo(precio):
     return precio + .07 * precio * (1 - precio)
@@ -96,11 +96,13 @@ def analizar(filas, grupos, INFO, logo):
             f"{t}: {', '.join(lesiones.get(t, [])[:6]) or 'sin bajas listadas'}" for t in (eq, rival)))
         lista = lambda v: "".join(f"<br>• {e(x)}" for x in v) or "<br>• ninguno"
         texto = (f"<p><strong>Conclusión:</strong> el más probable es <strong>{e(eq)}</strong> con {f['comb']:.0%}.<br>"
-                 f"Estudio propio (sin mirar Kalshi): {f['equipos']:.0%} · Kalshi: {f['mid']:.0%} · final: {f['comb']:.0%}<br>"
+                 f"{'Analista experto' if f.get('experto') else 'Estudio propio (sin mirar Kalshi)'}: {f['equipos']:.0%}"
+                 f"{' · casas de apuestas: ' + format(f['casas'], '.0%') if f.get('casas') is not None else ''}"
+                 f" · Kalshi: {f['mid']:.0%} · final: {f['comb']:.0%}<br>"
                  f"<strong>{decision}</strong>: {razon}. Costo con comisión {costo(f['precio']):.0%} · "
-                 f"margen según el estudio {ventaja * 100:+.1f} puntos.</p>"
+                 f"margen según el estudio {ventaja * 100:+.1f} puntos.</p>{experto.texto(clave, eq)}"
                  f"<p><strong>A favor ({len(favor)})</strong>{lista(favor)}<br><strong>En contra ({len(contra)})</strong>{lista(contra)}</p>"
-                 f"<p><strong>Lesiones (revísalas, no están en el porcentaje):</strong> {e(bajas)}</p>")
+                 f"<p><strong>Lesiones ({nota_bajas(f)}):</strong> {e(bajas)}</p>")
         otros = [x for x in lst if x["tipo"] not in ("Partido · GAME", "GAME") and .2 <= x["precio"] <= .85
                  and veredicto(x)[0] != "NO OPERAR"]
         if otros:
@@ -114,7 +116,14 @@ def analizar(filas, grupos, INFO, logo):
                        f"<small>{liga} · {e(partido)} · {hora} · {decision}</small></summary>{texto}</details>"))
     cuerpo = "".join(x[2] for x in sorted(salida, key=lambda x: x[:2])) or "<p>Sin partidos con datos suficientes ahora.</p>"
     return ("<h2>Conclusión de la app</h2><p>Estudio automático de cada partido: temporada, forma, fuerza, localía, "
-            "enfrentamientos, descanso y aprendizaje con partidos pasados. No garantiza resultados.</p>" + cuerpo)
+            "enfrentamientos, descanso y aprendizaje con partidos pasados. En NBA y NFL decide el analista experto: bajas, mariscal de campo, "
+            "cansancio, casas de apuestas, Kalshi y noticias leídas por inteligencia artificial. No garantiza resultados.</p>" + cuerpo)
+
+def nota_bajas(f):
+    if not f.get("experto"):
+        return "revísalas, no están en el porcentaje"
+    return ("las de los jugadores con minutos ya cuentan en el porcentaje" if f["liga"] == "NBA"
+            else "en el porcentaje solo cuenta el mariscal de campo")
 
 def equipos_coinciden(nombre, equipo):
     from predictor_deportivo import coincide
