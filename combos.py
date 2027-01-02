@@ -1,7 +1,7 @@
-"""Calculadora: dónde paga mejor un resultado o un combo (Kalshi, Polymarket EE. UU. o FanDuel) y si vale lo que cuesta.
+"""Calculadora: dónde paga mejor un resultado o un combo (Kalshi o Polymarket EE. UU.) y si vale lo que cuesta.
 
-El precio de un combo solo se ve al pedirlo desde la cuenta, y FanDuel no publica los suyos: la persona escribe lo que
-cobraría en cada sitio. Lo que deje vacío en Kalshi y Polymarket se estima con sus precios. Todo se calcula en su navegador y no se envía a ningún sitio."""
+El precio de un combo solo se ve al pedirlo desde la cuenta: la persona escribe lo que
+cobraría en cada sitio. Lo que deje vacío se estima con sus precios. Todo se calcula en su navegador y no se envía a ningún sitio."""
 import json
 from combos_dia import RECARGO
 from datetime import timezone
@@ -34,22 +34,22 @@ def calculadora(filas, final):
     datos = json.dumps(juegos, ensure_ascii=False).replace("<", "\\u003c")
     campo = lambda sitio: (f'<label>{sitio}: total que cobras si aciertas ($)<input id="calc{sitio.lower()}" type="number" '
                            'inputmode="decimal" min="0" step="any"></label>')
-    return (ESTILO + '<details id="calc"><summary>Compara Kalshi, Polymarket y FanDuel</summary>'
+    return (ESTILO + '<details id="calc"><summary>Compara Kalshi y Polymarket</summary>'
             f"<p>Elige un resultado, o un combo de 2 o {MAXIMO} partidos. Prepara lo mismo en cada sitio, sin comprarlo, y copia lo que cobrarías.</p>"
             '<div id="calcpartidos"></div>'
             '<label>Total que pagas en cada sitio, con comisión ($)<input id="calcpaga" type="number" inputmode="decimal" min="0" step="any" value="100"></label>'
             + "".join(map(campo, SITIOS)) +
             '<div id="calcres" aria-live="polite"></div>'
-            "<p><small>Solo quién gana o empata, antes del partido. Lo que escribes no sale de tu dispositivo. Si dejas vacío Kalshi o Polymarket, se estima "
-            f"con los precios de la última actualización (en combos, con un {RECARGO:.0%} de recargo). FanDuel no publica sus precios: escríbelo tú. "
+            "<p><small>Solo quién gana o empata, antes del partido. Lo que escribes no sale de tu dispositivo. Si dejas vacío un sitio, se estima "
+            f"con los precios de la última actualización (en combos, con un {RECARGO:.0%} de recargo). "
             "El cálculo supone que un partido no influye en otro.</small></p></details>"
             + GUION.replace("__DATOS__", datos).replace("__MAXIMO__", str(MAXIMO)).replace("__RECARGO__", str(RECARGO)))
 
-SITIOS = ("Kalshi", "Polymarket", "FanDuel")
+SITIOS = ("Kalshi", "Polymarket")
 
 GUION = """<script>
 (()=>{const JUEGOS=__DATOS__, MAXIMO=__MAXIMO__, RECARGO=__RECARGO__, $=id=>document.getElementById(id), caja=$('calcpartidos'), res=$('calcres');
-const SITIOS=['Kalshi','Polymarket','FanDuel'];
+const SITIOS=['Kalshi','Polymarket'];
 const pct=x=>(100*x).toFixed(x<.1?1:0)+'%', usd=x=>'$'+x.toFixed(2);
 const base=document.createElement('select'); base.add(new Option('Elige un resultado',''));
 JUEGOS.forEach(([titulo,lista],i)=>{const g=document.createElement('optgroup'); g.label=titulo;
@@ -78,7 +78,7 @@ function calcular(){
    return x>0?{s,cobra:x,real:true}:c?{s,cobra:paga/c}:{s}});
   const con=v.filter(x=>x.cobra).sort((a,b)=>b.cobra-a.cobra), mejor=con[0];
   t+=`<br>Por ${usd(paga)} cobrarías, si aciertas:`+con.map((x,i)=>`<br>${i?'':'<strong>'}${x.s} ${usd(x.cobra)}${i?'':' ← el mejor</strong>'}${x.real?'':' (estimado)'}`).join('');
-  v.filter(x=>!x.cobra).forEach(x=>t+=x.s==='FanDuel'?`<br>FanDuel: solo es mejor si te da más de ${usd(mejor.cobra)}`:`<br>${x.s}: sin precio`);
+  v.filter(x=>!x.cobra).forEach(x=>t+=`<br>${x.s}: sin precio`);
   const cobra=mejor.cobra;
   if(cobra<=paga) t+='<br>Lo que cobras debe ser más que lo que pagas. Revisa los números.';
   else{const hace=paga/cobra;
