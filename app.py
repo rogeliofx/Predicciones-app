@@ -696,13 +696,14 @@ def main():
     t_eventos, t_futbol = grupo.submit(eventos_kalshi), grupo.submit(futbol.descargar, errores)
     t_juegos = {liga: grupo.submit(descargar, liga) for liga in CFG}
     t_lesiones = {liga: grupo.submit(lesionados, base.LIGAS[liga]["ruta"]) for liga in CFG}
-    t_liquidados = {liga: grupo.submit(estudio.eventos_liquidados, liga) for liga in CFG}
-    grupo.shutdown(wait=False)
     try:
         eventos = t_eventos.result()
     except requests.RequestException as e:
         print("Kalshi no respondió; se conserva la página anterior:", e)
         return
+    # después de los precios, para no repartir con ellos el cupo de Kalshi
+    t_liquidados = {liga: grupo.submit(estudio.eventos_liquidados, liga) for liga in CFG}
+    grupo.shutdown(wait=False)
     for liga, cfg in CFG.items():
         try:
             juegos = t_juegos[liga].result()
