@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import analista
 import equipos
 import futbol
-from publica import datos, modelo, pestanas, proveedor
+from publica import datos, ganancia, modelo, pestanas, proveedor
 from publica.pestanas import UNIDAD, bajas, cuando, promedio
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -17,14 +17,16 @@ SALIDA = os.path.join(AQUI, "salida", "index.html")   # al lado se escribe datos
 DIAS = 3
 e = html.escape
 
-# Si algo de esto aparece en la página, no se escribe.
+# Si algo de esto aparece en la página, no se escribe. Solo se libran las dos pestañas de ganancia.py.
 PROHIBIDO = re.compile(r"\b(kalshi|polymarket|precios?|cuotas?|apuestas?|apostar|operar|operaci[oó]n(es)?|dinero|d[oó]lares|"
                        r"ganancias?|rentab\w+|comisi[oó]n(es)?|invertir|inversi[oó]n|roi|(?-i:traders?|trading))\b|[$¢€]\s?\d|\d\s?[$¢€]", re.I)
+
+MERCADOS = re.compile("kalshi|polymarket", re.I)
 
 def revisar(pagina):
     """Devuelve la página, o el archivo de datos de la app, si no habla de dinero."""
     texto = html.unescape(re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", pagina, flags=re.S | re.I))
-    malo = PROHIBIDO.search(texto) or re.search("kalshi|polymarket", pagina, re.I)
+    malo = PROHIBIDO.search(texto) or MERCADOS.search(pagina)
     if malo:
         raise ValueError(f"La página pública no puede incluir: {malo.group(0)!r}")
     return pagina
@@ -112,10 +114,16 @@ def pagina(partidos, vivos, pruebas, equipos_html, errores, privada):
                   ("aciertos", "Aciertos", pestanas.aciertos(pruebas)), ("calidad", "Calidad", pestanas.calidad(medidas))]
     cambios = {
         "ICONO": icono, "AVISO": '<p class="privada">Vista previa privada. No la compartas: los partidos son reales, pero su fuente de datos no permite publicarlos.</p>' if privada else "",
-        "HORA": datetime.now(timezone.utc).isoformat(), "ERRORES": f"<p>{e(' · '.join(errores))}</p>" if errores else "",
-        "BOTONES": "".join(f'<button data-s="{i}">{t}</button>' for i, t, _ in secciones),
-        "SECCIONES": "".join(f'<section id="{i}" hidden><h2>{t}</h2>{c}</section>' for i, t, c in secciones)}
-    return revisar(re.sub("__([A-Z]+)__", lambda m: cambios[m.group(1)], plantilla))
+        "HORA": datetime.now(timezone.utc).isoformat(), "ERRORES": f"<p>{e(' · '.join(errores))}</p>" if errores else ""}
+    def montar(secciones):
+        return re.sub("__([A-Z]+)__", lambda m: dict(cambios,
+            BOTONES="".join(f'<button data-s="{i}">{t}</button>' for i, t, _ in secciones),
+            SECCIONES="".join(f'<section id="{i}" hidden><h2>{t}</h2>{c}</section>' for i, t, c in secciones))[m.group(1)], plantilla)
+    revisar(montar(secciones))
+    final = montar(secciones[:7] + ganancia.secciones(partidos) + secciones[7:])
+    if MERCADOS.search(final):
+        raise ValueError("La página pública no puede nombrar mercados")
+    return final
 
 def main():
     fuente, ahora = proveedor.elegido(), datetime.now(timezone.utc)

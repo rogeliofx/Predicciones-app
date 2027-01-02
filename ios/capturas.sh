@@ -4,7 +4,13 @@ set -uo pipefail
 cd "$(dirname "$0")"
 mkdir -p capturas; rm -f capturas/*
 registro=capturas/resultado.txt
-xcodebuild test -project ProEdge.xcodeproj -scheme ProEdge -destination 'platform=iOS Simulator,name=iPhone 17' \
+# el primer iPhone normal y el primer iPad Air que traiga este Xcode
+aparato() { xcrun simctl list devices available -j | python3 -c "
+import json,sys,re
+v=[d for l in json.load(sys.stdin)['devices'].values() for d in l if re.match(sys.argv[1],d['name'])]
+print(v[-1]['udid'] if v else '')" "$1"; }
+iphone=$(aparato 'iPhone \d+$'); ipad=$(aparato 'iPad Air 11')
+xcodebuild test -project ProEdge.xcodeproj -scheme ProEdge -destination 'platform=iOS Simulator,id='"$iphone" \
   -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO > /tmp/registro.txt 2>&1
 estado=$?
 { echo "xcodebuild test: $estado"; grep -E "error:|warning: .*swift|Test Case.*(passed|failed)|BUILD|TEST (SUCC|FAIL)" /tmp/registro.txt | sort -u | head -80; } > $registro
@@ -16,8 +22,9 @@ foto() {   # aparato, nombre, argumentos
   xcrun simctl launch "$1" com.proedgeai.app "${@:3}" > /dev/null && sleep 6
   xcrun simctl io "$1" screenshot --type=jpeg "capturas/$2.jpg" 2>/dev/null
 }
-for par in "iPhone 17|iphone" "iPad Air 11-inch (M4)|ipad"; do
+for par in "$iphone|iphone" "$ipad|ipad"; do
   aparato="${par%|*}"; n="${par#*|}"
+  [ -n "$aparato" ] || { echo "sin simulador de $n" >> $registro; continue; }
   xcrun simctl bootstatus "$aparato" -b > /dev/null
   xcrun simctl install "$aparato" "$app"
   foto "$aparato" "$n-partidos" -pro

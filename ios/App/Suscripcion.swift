@@ -53,7 +53,7 @@ final class Suscripcion {
             case .success(.verified(let compra)):
                 await compra.finish()
                 await comprobar()
-            case .success(.unverified): mensaje = "Apple no pudo confirmar la compra. Toca «Restaurar compra»."
+            case .success(.unverified): mensaje = "Apple no pudo confirmar la compra. Toca «Restaurar compras»."
             case .pending: mensaje = "La compra está pendiente de aprobación."
             case .userCancelled: break
             @unknown default: break
@@ -81,7 +81,7 @@ struct PantallaSuscripcion: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Pro Edge AI Pro").font(.largeTitle.bold())
+                    Text("Pro Edge AI, suscripción mensual").font(.largeTitle.bold())
                     Text("Todos los partidos, con sus datos completos.").font(.title3).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 14) {
                         Label("El porcentaje y la conclusión de cada partido", systemImage: "chart.bar.fill")
@@ -99,9 +99,9 @@ struct PantallaSuscripcion: View {
                                 .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 8)
                         }
                         .buttonStyle(.borderedProminent).foregroundStyle(.black).disabled(suscripcion.oferta == nil || suscripcion.ocupado)
-                        Text("Suscripción mensual. Se cobra a tu cuenta de Apple y se renueva sola cada mes, salvo que la canceles al menos 24 horas antes. Puedes cancelarla en Ajustes, en tu cuenta de Apple.")
+                        Text("Suscripción mensual. Se cobra a tu cuenta de Apple y se renueva sola cada mes hasta que la canceles, al menos 24 horas antes de la renovación. Se cancela en Ajustes, en tu cuenta de Apple.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        Button("Restaurar compra") { Task { await suscripcion.restaurar() } }.disabled(suscripcion.ocupado)
+                        Button("Restaurar compras") { Task { await suscripcion.restaurar() } }.disabled(suscripcion.ocupado)
                     }
                     if let m = suscripcion.mensaje { Text(m).font(.subheadline) }
                     EnlacesLegales().font(.footnote)

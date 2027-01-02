@@ -9,6 +9,8 @@ h2{color:#39e056;margin:22px 0 6px}h3{margin:26px 0 4px}h4{margin:18px 0 6px;col
 p{margin:6px 0}small{display:block;color:#93ab9a;font-weight:400;font-size:14px;margin-top:4px}
 .privada{background:#2b2306;border:1px solid #6b5710;color:#ffe08a;border-radius:14px;padding:12px 14px}
 nav{position:sticky;top:0;background:#050805;padding:8px 0;z-index:1}#botones{display:flex;gap:6px;overflow-x:auto;padding:8px 0 4px;scrollbar-width:none}#botones button{flex:none;margin:0}
+.campo{display:block;margin:14px 0;font-weight:600}.campo select,.campo input{display:block;width:100%;margin-top:6px;font-size:17px;padding:13px;border-radius:14px;border:1px solid #1f4a2c;background:#0e1611;color:#eef6f0}
+#v-sale{font-size:17px}.riesgo{color:#ffb454}
 article{background:#0e1611;border:1px solid #1b2d21;border-radius:16px;padding:12px 14px;margin:10px 0}td small{margin-top:2px}
 .dentro{border-left-width:1px;background:#0a100c}.dentro summary{color:#4cf06a;font-weight:600}
 .opcion{display:flex;gap:12px;align-items:center;padding:12px 4px;border-bottom:1px solid #1b2d21;cursor:pointer}.opcion input{flex:none;width:24px;height:24px;accent-color:#39e056}
@@ -53,5 +55,14 @@ const casillas=$$('#opciones input'), suma=document.getElementById('suma');
 casillas.forEach(c=>c.onchange=()=>{const v=casillas.filter(x=>x.checked), p=v.reduce((a,x)=>a*x.dataset.p,1);
  casillas.forEach(x=>x.disabled=!x.checked&&(v.length>=3||x.closest('label').hidden));
  suma.textContent=v.length<2?'Elige dos o tres partidos.':`Probabilidad de que se cumplan los ${v.length}: ${Math.round(100*p)}%`});
+const res=document.getElementById('v-res'), precio=document.getElementById('v-precio'), sale=document.getElementById('v-sale');
+if(res){$$('optgroup',res).forEach(g=>{if(!vigente(g))g.remove()});
+ const comparar=()=>{const p=100*res.value, c=parseFloat(precio.value.replace(',','.')), d=p-c, n=x=>x.toLocaleString('es',{maximumFractionDigits:1});
+  if(!res.value||!precio.value){sale.textContent='';return}
+  if(!(c>=1&&c<=99)){sale.textContent='Escribe un precio entre 1 y 99 centavos.';return}
+  sale.innerHTML=`<table><tr><td>Porcentaje de la app</td><td>${n(p)}%</td></tr><tr><td>Lo que tendría que ocurrir para no perder</td><td>${n(c)}%</td></tr><tr><td>Diferencia</td><td>${d>0?'+':''}${n(d)} puntos</td></tr></table>`
+   +`<p>${d>0?'La app da más probabilidad que el precio. Puede que la app se equivoque o que no sepa algo, como una lesión.':'La app no da más probabilidad que el precio: según ella, a la larga perderías.'}</p>`
+   +`<p>Si no ocurre, ${n(100-p)} de cada 100 veces según la app, pierdes lo que pongas. La cuenta no incluye comisiones.</p>`};
+ res.onchange=comparar; precio.oninput=comparar}
 pintar();
 </script></body></html>
