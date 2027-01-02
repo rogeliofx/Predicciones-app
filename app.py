@@ -639,14 +639,14 @@ def registro(filas, jugados, ruta="docs/historial.json"):
     return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok:g} de {len(r)} · "
             f"según los precios se esperaban {esperado:.1f}{nota}<br>Con menos de 100 partidos, la diferencia puede ser suerte.</small></li></ul>")
 
-def valor_y_calibracion(liga, juegos, filas):
-    """Elo independiente del mercado: mide su calibración y busca valor en mercados de ganador."""
+def calibracion(liga, juegos):
+    """Elo independiente del mercado: mide su calibración con partidos pasados."""
     cfg = base.LIGAS[liga]
     conv = [dict(j, terminado=j["fin"], pl=j["marc"]["home"][0], pv=j["marc"]["away"][0]) for j in juegos]
     elo, hist = base.entrenar(conv, cfg)
     prueba = hist[len(hist) // 3:]
     if len(prueba) < 100:
-        return [], f"<p>{liga}: datos insuficientes. NO BET.</p>"
+        return f"<p>{liga}: datos insuficientes para medir el modelo básico.</p>"
     n = len(prueba)
     brier = sum((p - g) ** 2 for p, g in prueba) / n
     logloss = -sum(math.log(max(p if g else 1 - p, 1e-6)) for p, g in prueba) / n
@@ -659,33 +659,34 @@ def valor_y_calibracion(liga, juegos, filas):
             tabla += f"<br>Predijo {pm:.0%} → ocurrió {real:.0%} ({len(grupo)} partidos)"
     info = (f"<ul><li><strong>{liga}: calibración del modelo (equipo local)</strong><small>Brier {brier:.3f} (0.250 = azar) · "
             f"log loss {logloss:.3f} · error de calibración {ece:.1%}{tabla}</small></li></ul>")
-    ops = []
     if brier >= .25 or ece > .06:
-        return ops, info + f"<p>{liga}: el modelo no pasa el control de calidad. NO BET.</p>"
-    por_partido = {(j["fecha"], f"{j['visita']} @ {j['local']}"): j for j in conv}
+        info += f"<p>{liga}: este modelo básico no pasa el control de calidad.</p>"
+    return info
+
+def oportunidades(filas):
+    """Ganadores que pasan la regla de Conclusión (analista.veredicto) y cuyo porcentaje final supera en medio punto el precio con comisión.
+
+    El margen se mide con el final y no con el estudio: en 176 compras pasadas con margen según un estudio propio,
+    este decía 63%, acertaron 53% y se perdían 6,5 dólares por cada 100."""
+    ops = []
     for f in filas:
-        j = por_partido.get((f["fecha"], f["partido"]))
-        if not (j and f["liga"] == liga and f["modelo"] and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]):
+        if f["tipo"] not in ("Partido · GAME", "GAME") or "→ SÍ:" not in f["pick"] or f.get("equipos") is None:
             continue
-        pl = APRENDIDO.get((liga, j["fecha"], f["partido"]), base.prob_local(elo, j, cfg))
-        nombre = f["pick"].split("SÍ: ")[-1]
-        equipo = next((t for t in (j["local"], j["visita"]) if base.coincide(nombre, t)), None)
-        if not equipo:
-            continue
-        p = pl if equipo == j["local"] else 1 - pl
-        costo = f["precio"] + .07 * f["precio"] * (1 - f["precio"])
-        edge = p - costo
-        # exige ventaja, acuerdo entre modelos y que no sea una diferencia sospechosa
-        if edge >= .02 and abs(p - f["p"]) <= .08 and p - f["mid"] <= .12:
-            ops.append(dict(f, equipo=equipo, ia=p, otro=f["p"], edge=edge, costo=costo))
-    return ops, info
+        costo = analista.costo(f["precio"])
+        edge = f["comb"] - costo
+        nombre, visita_local = f["pick"].split("SÍ: ")[-1], f["partido"].split(" @ ")
+        equipo = next((t for t in visita_local if t == nombre or base.coincide(nombre, t)), None)
+        if equipo and edge >= simulador.VENTAJA and analista.veredicto(f)[0] != "NO OPERAR":
+            ops.append(dict(f, equipo=equipo, ia=f["comb"], edge=edge, costo=costo, decision=analista.veredicto(f)[0]))
+    return ops
 
 def tarjeta_valor(o):
-    nivel = "moderada" if o["edge"] < .05 else "interesante" if o["edge"] < .08 else "alta (revisa lesiones)"
+    nivel = "pequeño" if o["edge"] < .03 else "interesante" if o["edge"] < .06 else "alto (revisa lesiones)"
     return (f"<li><b>+{o['edge'] * 100:.1f}</b>{logo(o['equipo'])}{html.escape(o['equipo'])}<small>{o['liga']} · {html.escape(o['partido'])}"
-            f"<br>Modelo {o['ia']:.0%} (segundo modelo {o['otro']:.0%}) · precio ASK {o['precio']:.0%} · ventaja {nivel}"
-            f"<br>Valor esperado por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .04:.0%}"
-            f"<br>Probabilidad mínima para no perder: {o['costo']:.0%} · perderías {1 - o['ia']:.0%} de las veces</small></li>")
+            f"<br>{o['decision']} · estudio {o['equipos']:.0%} · Kalshi {o['mid']:.0%} · final {o['comb']:.0%} · precio de compra {o['precio']:.0%} · margen {nivel}"
+            f"<br>Según el final, por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .02:.0%}"
+            f"<br>Probabilidad mínima para no perder: {o['costo']:.0%} · perderías {1 - o['ia']:.0%} de las veces"
+            f"{'' if o['comb'] > .5 else '<br>No es lo más probable del partido: solo destaca por el precio'}</small></li>")
 
 def precio_de(costo):
     """Precio ASK a partir del costo con comisión (inversa de precio + .07 * precio * (1 - precio))."""
@@ -707,7 +708,7 @@ def papel(ops, filas, jugados, ruta="docs/papel.json"):
     except FileNotFoundError:
         h = {}
     for o in ops:
-        h.setdefault(f"{o['partido']}|{o['fecha'].isoformat()}", dict(equipo=o["equipo"], costo=o["costo"], ia=o["ia"], ganancia=None))
+        h.setdefault(f"{o['partido']}|{o['fecha'].isoformat()}", dict(equipo=o["equipo"], costo=o["costo"], ia=o["ia"], regla=2, ganancia=None))
     for x in h.values():
         x.setdefault("precio", round(precio_de(x["costo"]), 4))   # también en las guardadas antes de este cambio
     for f in filas:   # solo hay partidos que no han empezado
@@ -721,6 +722,8 @@ def papel(ops, filas, jugados, ruta="docs/papel.json"):
         if x and j["fin"] and a != b:
             gano = x["equipo"] == (j["local"] if a > b else j["visita"])
             x["ganancia"] = 100 * (1 - x["costo"]) / x["costo"] if gano else -100
+        elif x and j["fin"] and j.get("futbol"):   # en fútbol, si empatan pierde
+            x["ganancia"] = -100
         elif x and j["fin"] and a:   # empate de NFL: cada contrato paga 50¢
             x["ganancia"], x["empate"] = 100 * (.5 - x["costo"]) / x["costo"], True
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
@@ -736,7 +739,7 @@ def papel(ops, filas, jugados, ruta="docs/papel.json"):
 
 def main():
     inicio = time.time()
-    filas, errores, jugados, ops, calidad = [], [], [], [], []
+    filas, errores, jugados, calidad = [], [], [], []
     por_liga = {}
     cargar_plantillas()
     # todo lo que no depende de otra cosa se descarga a la vez
@@ -777,9 +780,7 @@ def main():
                     experto.mercados(liga, juegos, filas, MODELOS[liga])
                 except Exception as e:
                     errores.append(f"{liga}: sin bajas ni casas de apuestas en el porcentaje ({type(e).__name__})")
-            o, c = valor_y_calibracion(liga, juegos, filas)
-            ops += o
-            calidad += [c, nota]
+            calidad += [calibracion(liga, juegos), nota]
         except Exception as e:
             errores.append(f"{liga}: error {e}")
     try:
@@ -796,6 +797,7 @@ def main():
     INFO["control"] = control.aplicar(filas, errores, final)
     for f in filas:
         f["comb"] = final(f)
+    ops = oportunidades(filas)
     INFO["historial"] = registro(filas, jugados)
     try:
         poly.cargar(filas, errores)
@@ -818,8 +820,8 @@ def main():
     except Exception as e:
         errores.append(f"Estudio: error {type(e).__name__}")
     tarjetas = "".join(map(tarjeta_valor, sorted(ops, key=lambda o: -o["edge"] / o["costo"])))
-    INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Estimaciones del modelo, sin demostrar con dinero. Úsalas primero en simulación.</p>"
-                     f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
+    INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Ganadores cuyo porcentaje final supera lo que cuestan con comisión. Ninguna sale aquí si Conclusión dice NO OPERAR sobre ese equipo. Sin demostrar con dinero: úsalas primero en simulación.</p>"
+                     f"<ul>{tarjetas or '<li>Ahora ninguna: con el porcentaje final, ningún precio deja margen después de la comisión</li>'}</ul>")
     INFO["calidad"] = INFO.get("control", "") + papel(ops, filas, jugados, "docs/papel.json") + "".join(calidad)
     datos, avisos = estudio.actualizar(por_liga, t_liquidados)
     errores += avisos
