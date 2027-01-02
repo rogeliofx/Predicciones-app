@@ -38,7 +38,7 @@ def liquidar(h, errores):
     except Exception as e:
         errores.append(f"Control de calidad sin resultados nuevos ({type(e).__name__})")
 
-EXPERTO = " · analista experto"   # el ganador con el análisis nuevo se mide aparte del método anterior
+EXPERTO = " · con bajas y casas"   # el ganador con el análisis nuevo se mide aparte del método anterior
 
 def apartado(t, x):
     """Predicciones de fútbol guardadas con un cálculo erróneo: se conservan, pero no cuentan para la nota ni el peso."""
@@ -111,7 +111,7 @@ def aplicar(filas, errores, final):
     filas_html = "".join(
         f"<li><strong>{html.escape(l)} · {html.escape(t)}: {x['estado']}</strong><small>{x['n']} mercados de {x['partidos']} partidos · "
         f"error (menor es mejor): app {x['app']:.4f} · Kalshi {x['kalshi']:.4f} · solo equipos {x['equipos']:.4f}<br>"
-        f"{'Kalshi 40%, casas de apuestas 40% y analista 20%; sin casas, Kalshi 80%' if t.endswith(EXPERTO) else 'Peso de Kalshi usado: ' + format(x['peso'], '.0%')}</small></li>" for (l, t), x in sorted(info.items()))
+        f"{'Kalshi 40%, casas de apuestas 40% y estudio propio 20%; sin casas, Kalshi 80%' if t.endswith(EXPERTO) else 'Peso de Kalshi usado: ' + format(x['peso'], '.0%')}</small></li>" for (l, t), x in sorted(info.items()))
     apartadas = sum(apartado(t, x) for t, x in h.items())
     pendientes = sum(x["r"] is None and not x.get("nulo") and not apartado(t, x) for t, x in h.items())
     return (f"<h2>Control de calidad por mercado</h2><p>{pendientes} predicciones esperando resultado. "

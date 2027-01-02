@@ -1,12 +1,13 @@
 """Analista experto: nivel del equipo, bajas, cansancio, mariscal de campo, casas de apuestas y lectura de noticias con IA.
 
+Solo aporta números: por decisión de Rogelio, la app no muestra al analista ni a la IA. El porqué queda en docs/experto.json.
+
 Los coeficientes salen de partidos reales (NBA 2023-27: 4.474; NFL 2018-27: 2.475), prediciendo siempre con datos anteriores
 a cada partido. Con las bajas, el error propio en NBA bajó de 0,214 a 0,208; con el mariscal de campo, en NFL, de 0,221 a 0,218.
 """
-import html, math, re
+import math, re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 import red
 
 RESUMEN = "https://site.api.espn.com/apis/site/v2/sports/{}/summary"
@@ -317,7 +318,7 @@ def leer_ia(errores):
         datos = red.pedir(IA)["partidos"]
     except Exception as e:
         if getattr(getattr(e, "response", None), "status_code", None) != 404:
-            errores.append(f"Análisis de IA no disponible ({type(e).__name__})")
+            errores.append(f"Noticias no disponibles ({type(e).__name__})")
         return {}
     salida, ahora = {}, datetime.now(timezone.utc)
     for clave, x in datos.items():
@@ -380,30 +381,6 @@ def mezclar(f):
 def final(f):
     k, c, e = f["pesos"]
     return k * f["mid"] + c * (f["casas"] or 0) + e * f["equipos"]
-
-def texto(clave, eq):
-    """El razonamiento del analista para el equipo elegido, en palabras."""
-    a, e = ANALISIS.get(clave), html.escape
-    if not a:
-        return ""
-    signo = 1 if eq == a["local"] else -1
-    gira = lambda p: p if signo == 1 else 1 - p
-    lineas = [f"• {e(g)}: {round(signo * v * 100):+d} puntos" for g, v in sorted(a["factores"].items(), key=lambda kv: -abs(kv[1]))]
-    for t in (eq, a["visita"] if signo == 1 else a["local"]):
-        lineas.append(f"• {e(t)}: {e('; '.join(a['notas'].get(t) or ['sin bajas importantes']))}")
-    if a["casas"]:
-        lineas.append(f"• Casas de apuestas ({e(a['casas'][1])}): {gira(a['casas'][0]):.0%}")
-    if a["espn"] is not None:
-        lineas.append(f"• Pronóstico de ESPN (solo para comparar): {gira(a['espn']):.0%}")
-    salida = f"<p><strong>Por qué lo ve así el analista</strong> (datos: {gira(a['datos']):.0%} para {e(eq)})<br>{'<br>'.join(lineas)}</p>"
-    if a["ia"]:
-        x = a["ia"]
-        razones = "".join(f"<br>• {e(r)}" for r in x["razones"])
-        fuentes = " · ".join(f'<a href="{e(u, quote=True)}" target="_blank" rel="noopener">{e(t)}</a>' for t, u in x["fuentes"])
-        hora = datetime.fromisoformat(x["visto"]).astimezone(ZoneInfo("America/Chicago")).strftime("%d/%m %H:%M (Fargo)")
-        salida += (f"<p><strong>Lectura de la inteligencia artificial: {gira(x['p']):.0%} para {e(eq)}</strong> ({hora})<br>"
-                   f"{e(x['resumen'])}{razones}{f'<br>Fuentes: {fuentes}' if fuentes else ''}</p>")
-    return salida
 
 def publicar(filas):
     """docs/experto.json: lo que la IA necesita leer de cada partido próximo."""

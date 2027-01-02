@@ -333,9 +333,8 @@ def detalle_precio(f):
     if f["modelo"]:
         aviso = " ⚠️ muy distinto a Kalshi: revisa lesiones" if abs(f["equipos"] - f["mid"]) > .10 else ""
         aviso += f" · calidad: {f.get('estado', 'en prueba')}"
-        propio = f"analista {f['equipos']:.0%}" if f.get("experto") else f"equipos {f['equipos']:.0%}"
         casas = f" · casas {f['casas']:.0%}" if f.get("casas") is not None else ""
-        extra = f"app {final(f):.0%} · {propio}{casas} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
+        extra = f"app {final(f):.0%} · equipos {f['equipos']:.0%}{casas} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
     return extra
 
@@ -723,7 +722,7 @@ def main():
                 try:   # si falla, queda el método anterior
                     APRENDIDO.update(experto.analizar(liga, base.LIGAS[liga]["ruta"], juegos, BAJAS.get(base.LIGAS[liga]["ruta"], {}), t_ia.result()))
                 except Exception as e:
-                    errores.append(f"{liga}: analista experto no disponible ({type(e).__name__})")
+                    errores.append(f"{liga}: sin bajas ni casas de apuestas en el porcentaje ({type(e).__name__})")
             o, c = valor_y_calibracion(liga, juegos, filas)
             ops += o
             calidad += [c, nota]
