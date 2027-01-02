@@ -1,15 +1,16 @@
-"""Cuatro cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
+"""Cinco cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
 
 Principal (principal.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
 Medición (medicion.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
 Combos (combos.json): combos de 2 o 3 partidos muy probables que, si aciertan, cobran cerca del doble de lo puesto. Su precio es una estimación.
 Ideas (ideas.json): reglas fijas sobre favoritos, escritas antes de jugarse los partidos, para comprobarlas con partidos nuevos.
+Límite (limite.json): no compra al momento; deja órdenes al mejor precio de compra, donde la app ve margen, y solo cuenta las que se habrían llenado.
 No aparecen en la app: las lee la oficina del proyecto."""
 import itertools, math, re
 from datetime import datetime, timedelta, timezone
 import combos_dia, poly, red
 
-RUTA, FUERTE, COMBOS, IDEAS = (f"simulacion/{n}.json" for n in ("medicion", "principal", "combos", "ideas"))
+RUTA, FUERTE, COMBOS, IDEAS, LIMITE = (f"simulacion/{n}.json" for n in ("medicion", "principal", "combos", "ideas", "limite"))
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
 CAPITAL, RIESGO = 1000.0, .5           # capital inicial y parte máxima en juego a la vez
 VENTAJA = .005                        # la app ve al menos medio punto más de lo que cuesta, comisión incluida
@@ -25,6 +26,7 @@ REGLAS = [("NFL: el favorito gana por 7 o más", "NFL", (6.5, 8.5), True),
           ("Fútbol: el favorito gana por 2 o más", "Fútbol", (1.5, 1.5), True),
           ("Fútbol: el favorito no gana por 2 o más", "Fútbol", (1.5, 1.5), False)]
 FAVORITO, PARTE_IDEA, ANTES = .7, .02, 130   # precio mínimo del favorito, parte del capital inicial y minutos antes del partido
+ESPERA, MARGEN, ORDENES, PARTE_LIMITE = .0175, .01, 20, .02   # comisión de una orden que espera (tabla de Kalshi, julio de 2026), margen mínimo, órdenes a la vez y parte del valor
 
 def comision(sitio, n, precio, tasa):
     c = (.07 if sitio == "Kalshi" else tasa) * n * precio * (1 - precio)
@@ -191,6 +193,48 @@ def comprar_ideas(c, filas, final, ahora):
             if n:
                 anotar(c, f, "Kalshi", n, f["precio"], round(n * f["precio"] + comision("Kalshi", n, f["precio"], .07), 2), 1 - final(f["contrario"]) if "contrario" in f else final(f), nombre, ahora)
 
+def llenar(c, ahora, pedir=red.pedir):
+    """Revisa las órdenes de la pasada anterior. Una orden se llena si después se vendió a su precio o menos todo lo que tenía delante y lo suyo. Las demás se cancelan."""
+    for o in c.pop("ordenes", []):
+        hasta = min(ahora, datetime.fromisoformat(o["f"]))
+        d = pedir(API + "/trades", {"ticker": o["ticker"], "limit": 1000, "min_ts": int(datetime.fromisoformat(o["v"]).timestamp()) + 1, "max_ts": int(hasta.timestamp())})
+        lado, otro = ("yes", "no") if o["si"] else ("no", "yes")
+        vendido = sum(float(t["count_fp"]) for t in d.get("trades", []) if t["taker_side"] == otro and float(t[lado + "_price_dollars"]) <= o["precio"] + 1e-9)
+        c["puestas"] = c.get("puestas", 0) + 1
+        if vendido >= o["delante"] + o["n"] and o["pagado"] <= c["libre"]:
+            c["abiertas"].append({k: v for k, v in o.items() if k != "delante"})
+            c["libre"] = round(c["libre"] - o["pagado"], 2)
+
+def comprar_limite(c, filas, final, ahora, pedir=red.pedir):
+    """Órdenes al mejor precio de compra de Kalshi, una por partido, donde la app ve al menos un punto de margen con la comisión reducida."""
+    llenar(c, ahora, pedir)
+    tengo = {(x["g"], x["f"]) for x in c["abiertas"]}
+    v = []
+    for f in filas:
+        if not f.get("ticker") or f.get("equipos") is None or not ahora + timedelta(minutes=15) < f["fecha"] < ahora + timedelta(hours=HORAS):
+            continue
+        p = 2 * f["mid"] - f["precio"]
+        # con más de 4 centavos entre compra y venta casi nadie opera y la orden no se llenaría
+        if .15 <= p <= .9 and f["precio"] - f["mid"] <= .02 + 1e-9 and final(f) - p - ESPERA * p * (1 - p) >= MARGEN and abs(f["equipos"] - f["mid"]) <= .15:
+            v.append((final(f) - p, f))
+    elegidas, partidos = [], set(tengo)
+    for _, f in sorted(v, key=lambda o: -o[0]):
+        if (f["partido"], f["fecha"].isoformat()) not in partidos and len(elegidas) < ORDENES:
+            partidos.add((f["partido"], f["fecha"].isoformat())); elegidas.append(f)
+    vivos = {m["ticker"]: m for m in pedir(API, {"tickers": ",".join(f["ticker"] for f in elegidas), "limit": 200}).get("markets", [])} if elegidas else {}
+    c["ordenes"] = []
+    for f in elegidas:
+        m, si = vivos.get(f["ticker"], {}), "→ SÍ:" in f["pick"]
+        p = float(m.get("yes_bid_dollars") or 0) if si else 1 - float(m.get("yes_ask_dollars") or 1)
+        delante = float(m.get("yes_bid_size_fp" if si else "yes_ask_size_fp") or 0)
+        if not .15 <= p <= .9 or final(f) - p - ESPERA * p * (1 - p) < MARGEN:
+            continue
+        n = int(PARTE_LIMITE * valor(c) / p)
+        pagado = round(n * p + math.ceil(round(ESPERA * n * p * (1 - p) * 100, 6)) / 100, 2)
+        if n:
+            c["ordenes"].append(dict(ticker=f["ticker"], si=si, pick=f["pick"], l=f["liga"], t=f["tipo"], g=f["partido"], f=f["fecha"].isoformat(), sitio="Kalshi", precio=round(p, 4),
+                                     n=n, pagado=pagado, p=round(final(f), 4), m=round(f["mid"], 4), motivo="orden límite", v=ahora.isoformat(), delante=delante))
+
 def comprar(c, filas, final, ahora):
     """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""
     opciones = candidatas(filas, final, ahora, .05, .95)
@@ -260,4 +304,4 @@ def actualizar(filas, final, ahora=None):
     ahora = ahora or datetime.now(timezone.utc)
     def combos(c, filas, final, ahora):
         comprar_combos(c, filas, final, ahora, combos_dia.permitidos([]))
-    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos), (IDEAS, comprar_ideas)))
+    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos), (IDEAS, comprar_ideas), (LIMITE, comprar_limite)))
