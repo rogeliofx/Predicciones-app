@@ -128,7 +128,7 @@ def pagina(partidos, vivos, pruebas, equipos_html, errores, privada):
 def main():
     fuente, ahora = proveedor.elegido(), datetime.now(timezone.utc)
     partidos, vivos, pruebas, equipos_html, fichas, errores = [], [], {}, "", [], []
-    for liga in proveedor.LIGAS:
+    for liga in getattr(fuente, "ligas", proveedor.LIGAS):
         try:
             juegos = fuente.partidos(liga)
         except Exception as error:

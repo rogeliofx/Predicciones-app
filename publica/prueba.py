@@ -1,5 +1,7 @@
 """Pruebas de la versión pública, sin red:  python -m unittest publica.prueba"""
 import json, os, tempfile, unittest
+from datetime import date, timedelta
+from unittest import mock
 from publica import ejemplo, generar, modelo, proveedor
 from publica.ejemplo import inventar
 
@@ -29,6 +31,34 @@ class Publica(unittest.TestCase):
             self.assertTrue(probs)
             for p in probs.values():
                 self.assertAlmostEqual(sum(p), 1)
+
+    def test_balldontlie(self):
+        """Lee las páginas, conserva lo guardado y no repite las temporadas cerradas (con respuestas imitadas)."""
+        hoy, pedidos = date.today(), []
+        def juego(n, fecha, estado, x=100, y=90):
+            return dict(id=n, date=str(fecha), datetime=f"{fecha}T23:00:00.000Z", status_state=estado, postponed=estado == "postponed",
+                        home_team_score=x, visitor_team_score=y, home_q1=x, visitor_q1=y, home_q2=None,
+                        home_team={"full_name": "A"}, visitor_team={"full_name": "B"})
+        def imitar(camino, params):
+            pedidos.append(dict(params))
+            if "seasons[]" in params:
+                t = params["seasons[]"]
+                n = t * 10 + (1 if params.get("cursor") else 0)
+                return dict(data=[juego(n, date(t, 12, 1), "final")], meta={} if params.get("cursor") else {"next_cursor": 5})
+            return dict(data=[juego(1, hoy - timedelta(days=1), "final"), juego(2, hoy + timedelta(days=1), "scheduled", 0, 0),
+                              juego(3, hoy, "postponed"), juego(4, hoy, "in_progress", 50, 40)], meta={})
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(proveedor, "CACHE", d), \
+                mock.patch.dict(os.environ, BALLDONTLIE_API_KEY="x"):
+            fuente = proveedor.Balldontlie()
+            fuente._pedir = imitar
+            primera = fuente.partidos("NBA")
+            self.assertEqual(len(pedidos), 5)
+            segunda = fuente.partidos("NBA")
+        self.assertEqual(len(pedidos), 6)
+        self.assertEqual(primera, segunda)
+        self.assertEqual(len(primera), 7)
+        self.assertEqual([(j["fin"], j["pre"]) for j in primera[-3:]], [(True, False), (False, False), (False, True)])
+        self.assertEqual(primera[0]["marc"]["home"], [100, [100]])
 
     def test_no_mira_el_futuro(self):
         """Cambiar los últimos resultados no cambia las predicciones de los partidos anteriores."""
