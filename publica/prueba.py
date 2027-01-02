@@ -33,6 +33,8 @@ class Publica(unittest.TestCase):
             with open(salida, encoding="utf-8") as fh:
                 texto = fh.read()
         self.assertGreaterEqual(texto.count('class="partido"'), 20)
+        for pestana in ("conclusion", "vivo", "nfl", "nba", "mlb", "futbol", "top", "combos", "equipos", "aciertos", "calidad"):
+            self.assertIn(f'<section id="{pestana}"', texto)
         self.assertNotRegex(texto.replace("http-equiv", ""), r"https?://")   # no pide nada a otros sitios
         for liga in proveedor.LIGAS:
             js = proveedor.ordenar(inventar(liga))
@@ -61,7 +63,7 @@ class Publica(unittest.TestCase):
     def test_codigo_sin_mercados(self):
         """El código público no usa los módulos ni los archivos que llevan precios."""
         carpeta = os.path.dirname(os.path.abspath(generar.__file__))
-        for nombre in ("generar.py", "modelo.py", "proveedor.py"):
+        for nombre in ("generar.py", "modelo.py", "pestanas.py", "proveedor.py"):
             with open(os.path.join(carpeta, nombre), encoding="utf-8") as fh:
                 codigo = fh.read()
             self.assertNotRegex(codigo, r"import (app|poly|control|estudio|combos\w*|vivo|predictor_deportivo)\b|docs/\w+\.json", nombre)

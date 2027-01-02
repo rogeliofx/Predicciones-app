@@ -8,8 +8,12 @@ h1 em{color:#39e056;font-style:normal}h1 img{width:52px;height:52px;border-radiu
 h2{color:#39e056;margin:22px 0 6px}h3{margin:26px 0 4px}h4{margin:18px 0 6px;color:#93ab9a;font-size:15px}
 p{margin:6px 0}small{display:block;color:#93ab9a;font-weight:400;font-size:14px;margin-top:4px}
 .privada{background:#2b2306;border:1px solid #6b5710;color:#ffe08a;border-radius:14px;padding:12px 14px}
-nav{position:sticky;top:0;background:#050805;padding:8px 0;z-index:1}
-input{width:100%;font-size:17px;padding:13px;border-radius:14px;border:2px solid #39e056;background:#0e1611;color:#eef6f0}
+nav{position:sticky;top:0;background:#050805;padding:8px 0;z-index:1}#botones{display:flex;gap:6px;overflow-x:auto;padding:8px 0 4px;scrollbar-width:none}#botones button{flex:none;margin:0}
+article{background:#0e1611;border:1px solid #1b2d21;border-radius:16px;padding:12px 14px;margin:10px 0}td small{margin-top:2px}
+.dentro{border-left-width:1px;background:#0a100c}.dentro summary{color:#4cf06a;font-weight:600}
+.opcion{display:flex;gap:12px;align-items:center;padding:12px 4px;border-bottom:1px solid #1b2d21;cursor:pointer}.opcion input{flex:none;width:24px;height:24px;accent-color:#39e056}
+#suma{position:sticky;bottom:10px;background:#123a1e;border-radius:14px;padding:12px 14px;font-weight:600}
+#q{width:100%;font-size:17px;padding:13px;border-radius:14px;border:2px solid #39e056;background:#0e1611;color:#eef6f0}
 button{font:600 15px -apple-system,system-ui,sans-serif;margin:8px 6px 0 0;padding:10px 14px;border-radius:20px;border:1px solid #1f4a2c;background:#0e1f13;color:#4cf06a}
 button.on{background:#39e056;color:#04120a}.orden{color:#93ab9a;font-size:15px}.orden button{margin:0 0 0 6px;padding:7px 12px}
 details{background:#0e1611;border:1px solid #1b2d21;border-left:6px solid #39e056;border-radius:16px;padding:0 14px;margin:10px 0}
@@ -24,24 +28,30 @@ footer{margin:36px 0 12px;color:#93ab9a;font-size:15px;border-top:1px solid #1b2
 <h1><img src="__ICONO__" alt=""><span>Pro Edge <em>AI</em></span></h1>__AVISO__
 <p>Qué resultado es más probable en cada partido, calculado con los resultados anteriores de los equipos. Toca un partido para ver los datos. Son estimaciones y pueden fallar.</p>
 <small>Actualizado <time datetime="__HORA__"></time></small>__ERRORES__
-<nav><input id="q" type="search" placeholder="Buscar equipo…" aria-label="Buscar equipo">__BOTONES__</nav>
-__SECCIONES__<p id="nada" hidden>No hay partidos próximos de ese equipo.</p>
+<nav><input id="q" type="search" placeholder="Buscar equipo…" aria-label="Buscar equipo"><div id="botones">__BOTONES__</div></nav>
+__SECCIONES__<p id="nada" hidden>Ese equipo no juega en los próximos tres días.</p>
 <footer>Un 70% quiere decir que, de cada 10 partidos parecidos, unos 3 acaban de otra manera. Las lesiones y alineaciones no cuentan en el porcentaje. Información general con fines informativos, sin garantía de acierto.</footer>
 <script>
-const $$=(s,d=document)=>[...d.querySelectorAll(s)], q=document.getElementById('q'), secs=$$('section'), bts=$$('nav button');
+const $$=(s,d=document)=>[...d.querySelectorAll(s)], q=document.getElementById('q'), secs=$$('section'), bts=$$('#botones button');
 const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 $$('time').forEach(t=>t.textContent=new Date(t.dateTime).toLocaleString('es',{weekday:'short',day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}));
-let actual='top';
-const fichas=$$('.partido').map(d=>[d,limpio(d.querySelector('small').textContent)]);
+let actual='conclusion';
+const fichas=$$('.partido,.equipo').map(d=>[d,limpio(d.querySelector(d.className==='equipo'?'summary':'small').textContent)]);
+const LIGAS=['nfl','nba','mlb','futbol','equipos'], vigente=d=>!d.dataset.t||Date.now()<new Date(d.dataset.t);
 function pintar(){const t=limpio(q.value.trim()); let hay=0;
- secs.forEach(s=>s.hidden=t?s.id==='top'||s.id==='aciertos':s.id!==actual);
+ secs.forEach(s=>s.hidden=t?!LIGAS.includes(s.id):s.id!==actual);
  bts.forEach(b=>b.classList.toggle('on',!t&&b.dataset.s===actual));
- fichas.forEach(([d,x])=>{const si=x.includes(t)&&Date.now()<new Date(d.dataset.t);d.hidden=!si;if(t&&si)hay++});
- if(t)secs.forEach(s=>{if(!s.hidden)s.hidden=!s.querySelector('.partido:not([hidden])')});
+ fichas.forEach(([d,x])=>{const si=x.includes(t)&&vigente(d);d.hidden=!si;if(t&&si)hay++});
+ if(t)secs.forEach(s=>{if(!s.hidden)s.hidden=!s.querySelector('.partido:not([hidden]),.equipo:not([hidden])')});
  document.getElementById('nada').hidden=!t||hay>0}
 bts.forEach(b=>b.onclick=()=>{q.value='';actual=b.dataset.s;pintar();scrollTo(0,0)}); q.oninput=pintar;
 $$('.orden button').forEach(b=>b.onclick=()=>{const s=b.closest('section'),l=s.querySelector('.lista'),o=b.dataset.o;
  $$('.orden button',s).forEach(x=>x.classList.toggle('on',x===b));
  $$('.partido',l).sort((x,y)=>o==='p'?y.dataset.p-x.dataset.p:new Date(x.dataset.t)-new Date(y.dataset.t)).forEach(x=>l.append(x))});
+$$('.caduca').forEach(d=>{if(!vigente(d)){d.hidden=true;const c=d.querySelector('input');if(c)c.disabled=true}});
+const casillas=$$('#opciones input'), suma=document.getElementById('suma');
+casillas.forEach(c=>c.onchange=()=>{const v=casillas.filter(x=>x.checked), p=v.reduce((a,x)=>a*x.dataset.p,1);
+ casillas.forEach(x=>x.disabled=!x.checked&&(v.length>=3||x.closest('label').hidden));
+ suma.textContent=v.length<2?'Elige dos o tres partidos.':`Probabilidad de que se cumplan los ${v.length}: ${Math.round(100*p)}%`});
 pintar();
 </script></body></html>

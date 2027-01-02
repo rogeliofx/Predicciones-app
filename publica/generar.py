@@ -6,21 +6,20 @@ Uso:  python -m publica.generar            escribe publica/salida/index.html
 """
 import base64, html, os, re
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 import analista
 import equipos
 import futbol
-from publica import modelo, proveedor
+from publica import modelo, pestanas, proveedor
+from publica.pestanas import UNIDAD, bajas, cuando, promedio
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 SALIDA = os.path.join(AQUI, "salida", "index.html")
 DIAS = 3
-UNIDAD = {"NFL": "puntos", "NBA": "puntos", "MLB": "carreras", "Fútbol": "goles"}
 e = html.escape
 
 # Si algo de esto aparece en la página, no se escribe.
 PROHIBIDO = re.compile(r"\b(kalshi|polymarket|precios?|cuotas?|apuestas?|apostar|operar|operaci[oó]n(es)?|dinero|d[oó]lares|"
-                       r"ganancias?|rentab\w+|comisi[oó]n(es)?|invertir|inversi[oó]n|combos?|roi|trad(er|ers|ing))\b|[$¢€]\s?\d|\d\s?[$¢€]", re.I)
+                       r"ganancias?|rentab\w+|comisi[oó]n(es)?|invertir|inversi[oó]n|roi|(?-i:traders?|trading))\b|[$¢€]\s?\d|\d\s?[$¢€]", re.I)
 
 def revisar(pagina):
     texto = html.unescape(re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", pagina, flags=re.S | re.I))
@@ -37,27 +36,8 @@ def grado(p, liga):
 def barra(nombre, p, clase=""):
     return f'<div class="fila {clase}"><span>{e(nombre)}</span><b>{p:.0%}</b><i><u style="width:{100 * p:.0f}%"></u></i></div>'
 
-ESTADOS = {"out": "baja", "doubtful": "dudoso", "questionable": "en duda", "day-to-day": "día a día",
-           "injured reserve": "lesión larga", "suspension": "sancionado"}
-
-def bajas(nombres):
-    """Jugadores con estado de lesión en español, sin los que ya están disponibles."""
-    salida = []
-    for x in nombres:
-        jugador, _, estado = x.rstrip(")").rpartition(" (")
-        if estado.lower() not in ("active", "probable"):
-            salida.append(f"{jugador} ({ESTADOS.get(estado.lower(), estado)})")
-    return ", ".join(salida[:10]) + (f" y {len(salida) - 10} más" if len(salida) > 10 else "") or "sin bajas en la lista"
-
-def promedio(juegos, eq, unidad):
-    """Lo que marca y recibe un equipo en sus últimos 10 partidos."""
-    v = [j["marc"]["home"][0:1] + j["marc"]["away"][0:1] if j["local"] == eq else j["marc"]["away"][0:1] + j["marc"]["home"][0:1]
-         for j in juegos if j["fin"] and eq in (j["local"], j["visita"])][-10:]
-    return (f"marca {sum(x for x, _ in v) / len(v):.1f} y recibe {sum(y for _, y in v) / len(v):.1f} {unidad} "
-            f"por partido (últimos {len(v)})") if v else "sin datos"
-
 def preparar(liga, juegos, lesiones, ahora):
-    """Partidos de los próximos días con su porcentaje, y la prueba con partidos pasados."""
+    """Partidos próximos y en juego con su porcentaje, y la prueba con partidos pasados."""
     if liga == "Fútbol":
         (probs, prueba), (goles, _) = modelo.tres_resultados(juegos), modelo.tres_goles(juegos)
         marcas = {}
@@ -65,8 +45,12 @@ def preparar(liga, juegos, lesiones, ahora):
         (probs, prueba), goles = modelo.dos_resultados(liga, juegos), {}
         # en MLB el marcador esperado no acierta más que la media de la liga: no se enseña
         marcas = {} if liga == "MLB" else modelo.marcador(liga, juegos)
-    salida = []
+    salida, vivos = [], []
     for j in juegos:
+        if pestanas.en_juego(j, ahora):
+            p = probs.get(id(j))
+            nombres = [j["local"], "Empate", j["visita"]] if p and len(p) == 3 else [j["local"], j["visita"]]
+            vivos.append(dict(juego=j, liga=liga, antes=" · ".join(f"{n} {x:.0%}" for n, x in zip(nombres, p)) if p else ""))
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=DIAS) and id(j) in probs):
             continue
         p, h, a = probs[id(j)], j["local"], j["visita"]
@@ -91,43 +75,39 @@ def preparar(liga, juegos, lesiones, ahora):
             cuerpo += "<h4>Últimos partidos entre ellos</h4><p>" + "<br>".join(
                 f"{x['fecha']:%d/%m/%y} · {e(x['local'])} {x['marc']['home'][0]} – {x['marc']['away'][0]} {e(x['visita'])}"
                 for x in reversed(duelos)) + "</p>"
-        if lesiones is not None:
-            cuerpo += "<h4>Lesiones (no cuentan en el porcentaje)</h4><p>" + "<br>".join(
-                f"{e(t)}: {e(bajas(lesiones.get(t, [])))}" for t in (h, a)) + "</p>"
+        faltan = "" if lesiones is None else "<br>".join(f"{e(t)}: {e(bajas(lesiones.get(t, [])))}" for t in (h, a))
+        if faltan:
+            cuerpo += f"<h4>Lesiones (no cuentan en el porcentaje)</h4><p>{faltan}</p>"
         mejor = orden[0]
-        salida.append(dict(p=p[mejor], fecha=j["fecha"], liga=liga, html=(
+        titulo = "Empate" if nombres[mejor] == "Empate" else "Gana " + nombres[mejor]
+        salida.append(dict(p=p[mejor], fecha=j["fecha"], liga=liga, juego=j, titulo=titulo, equipo=eq, favor=favor, contra=contra,
+                           grado=grado(p[mejor], liga), lesiones=faltan, html=(
             f'<details class="partido" data-p="{p[mejor]:.4f}" data-t="{j["fecha"].isoformat()}"><summary>'
-            f'<b class="num">{p[mejor]:.0%}</b><span class="quien">{"Empate" if nombres[mejor] == "Empate" else "Gana " + e(nombres[mejor])}'
-            f'<small>{e(a)} en casa de {e(h)}<br>{e(j["torneo"])} · <time datetime="{j["fecha"].isoformat()}">'
-            f'{j["fecha"].astimezone(ZoneInfo("America/Chicago")):%d/%m %H:%M}</time> · {grado(p[mejor], liga)}</small></span></summary>'
+            f'<b class="num">{p[mejor]:.0%}</b><span class="quien">{e(titulo)}'
+            f'<small>{e(a)} en casa de {e(h)}<br>{e(j["torneo"])} · {cuando(j["fecha"])} · {grado(p[mejor], liga)}</small></span></summary>'
             f"<div>{cuerpo}</div></details>")))
-    return salida, modelo.medir(prueba)
+    return salida, vivos, prueba
 
-def tabla_aciertos(liga, m):
-    if not m:
-        return f"<h3>{liga}</h3><p>Todavía no hay partidos suficientes para comprobarlo.</p>"
-    filas = "".join(f"<tr><td>{dicho:.0%}</td><td>{real:.0%}</td><td>{n}</td></tr>" for _, n, dicho, real in m["franjas"] if n >= 20)
-    nota = " En fútbol hay tres resultados posibles, así que acertar es más difícil." if liga == "Fútbol" else ""
-    return (f"<h3>{liga}</h3><p>Acertó el resultado en <strong>{m['acierto']:.0%}</strong> de {m['n']:,} partidos desde "
-            f"{m['desde']:%d/%m/%Y}.{nota}</p><table><tr><th>La app decía</th><th>Ocurrió</th><th>Partidos</th></tr>{filas}</table>").replace(",", ".")
-
-def pagina(partidos, medidas, errores, privada):
+def pagina(partidos, vivos, pruebas, equipos_html, errores, privada):
     with open(os.path.join(AQUI, "plantilla.html"), encoding="utf-8") as fh:
         plantilla = fh.read()
     with open(os.path.join(AQUI, "..", "docs", "icono.png"), "rb") as fh:
         icono = "data:image/png;base64," + base64.b64encode(fh.read()).decode()
     juntar = lambda v: "".join(x["html"] for x in v)
     top = sorted(partidos, key=lambda x: -x["p"])[:12]
-    secciones, botones = [("top", "Más probables", "<p>Los 12 resultados con el porcentaje más alto de los próximos tres días.</p>"
-                           + (juntar(top) or "<p>No hay partidos próximos.</p>"))], ""
+    medidas = {liga: modelo.medir(prueba) for liga, prueba in pruebas.items()}
+    secciones = [("conclusion", "🧠 Conclusión", pestanas.conclusion(partidos, medidas)), ("vivo", "🔴 En vivo", pestanas.en_vivo(vivos))]
     for liga in proveedor.LIGAS:
         v = sorted((x for x in partidos if x["liga"] == liga), key=lambda x: x["fecha"])
         orden = '<p class="orden">Ordenar por <button data-o="t" class="on">hora</button><button data-o="p">probabilidad</button></p>' if len(v) > 1 else ""
         secciones.append((futbol.limpio(liga), liga, orden + (f'<div class="lista">{juntar(v)}</div>' if v else
                          "<p>No hay partidos en los próximos tres días. Puede estar fuera de temporada.</p>")))
-    secciones.append(("aciertos", "Aciertos", "<p>Comprobado con partidos ya jugados. Cada mes se calculó usando solo los partidos "
-                      "anteriores, como si no se supiera el resultado. Si las dos columnas se parecen, el porcentaje es de fiar.</p>"
-                      + "".join(tabla_aciertos(k, m) for k, m in medidas.items())))
+    secciones += [("top", "Más probables", "<p>Los 12 resultados con el porcentaje más alto de los próximos tres días.</p>"
+                   + (juntar(top) or "<p>No hay partidos próximos.</p>")),
+                  ("combos", "Combos", pestanas.combos(partidos, pruebas)),
+                  ("equipos", "Equipos", "<p>Equipos que juegan en los próximos tres días, del más fuerte al más débil de cada deporte. "
+                   "En fútbol, la comparación entre ligas es aproximada.</p>" + equipos_html),
+                  ("aciertos", "Aciertos", pestanas.aciertos(pruebas)), ("calidad", "Calidad", pestanas.calidad(medidas))]
     cambios = {
         "ICONO": icono, "AVISO": '<p class="privada">Vista previa privada. No la compartas: los partidos son reales, pero su fuente de datos no permite publicarlos.</p>' if privada else "",
         "HORA": datetime.now(timezone.utc).isoformat(), "ERRORES": f"<p>{e(' · '.join(errores))}</p>" if errores else "",
@@ -137,7 +117,7 @@ def pagina(partidos, medidas, errores, privada):
 
 def main():
     fuente, ahora = proveedor.elegido(), datetime.now(timezone.utc)
-    partidos, medidas, errores = [], {}, []
+    partidos, vivos, pruebas, equipos_html, errores = [], [], {}, "", []
     for liga in proveedor.LIGAS:
         try:
             juegos = fuente.partidos(liga)
@@ -150,12 +130,19 @@ def main():
         except Exception:
             lesiones = None
             errores.append(f"{liga}: sin lista de lesiones")
-        nuevos, medidas[liga] = preparar(liga, juegos, lesiones, ahora)
+        nuevos, ahora_mismo, pruebas[liga] = preparar(liga, juegos, lesiones, ahora)
         partidos += nuevos
-        print(f"{liga}: {len(nuevos)} partidos próximos")
-    if not medidas:
+        vivos += ahora_mismo
+        try:
+            plantilla = fuente.plantillas(liga, {eq for x in nuevos for eq in (x["juego"]["local"], x["juego"]["visita"])})
+        except Exception:
+            plantilla = {}
+            errores.append(f"{liga}: sin plantillas")
+        equipos_html += pestanas.fichas(liga, juegos, nuevos, lesiones, plantilla)
+        print(f"{liga}: {len(nuevos)} partidos próximos, {len(ahora_mismo)} en juego")
+    if not pruebas:
         raise SystemExit("Sin datos: se conserva la página anterior")
-    texto = pagina(partidos, medidas, errores, not fuente.publicable)
+    texto = pagina(partidos, vivos, pruebas, equipos_html, errores, not fuente.publicable)
     os.makedirs(os.path.dirname(SALIDA), exist_ok=True)
     with open(SALIDA, "w", encoding="utf-8") as fh:
         fh.write(texto)

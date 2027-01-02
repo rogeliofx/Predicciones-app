@@ -1,6 +1,6 @@
 """De dónde salen los datos deportivos de la versión pública.
 
-Para cambiar de proveedor basta con escribir otra clase con estos dos métodos y apuntarla en PROVEEDORES:
+Para cambiar de proveedor basta con escribir otra clase con estos tres métodos y apuntarla en PROVEEDORES:
 
   partidos(liga) -> lista de diccionarios ordenada por fecha, cada uno con
       fecha    datetime con zona horaria
@@ -10,7 +10,9 @@ Para cambiar de proveedor basta con escribir otra clase con estos dos métodos y
       neutral  True si nadie juega en casa
       marc     {"home": (puntos, [por período]), "away": (puntos, [por período])}
                en fútbol, goles de los 90 minutos
+               los que están en juego llevan fin y pre en False y el marcador del momento
   lesiones(liga) -> {equipo: ["Jugador (estado)", ...]}, o None si el proveedor no las tiene
+  plantillas(liga, equipos) -> {equipo: ["Jugador · posición", ...]}; {} si no las tiene
 
 El resto del código no sabe qué proveedor se usa. Aquí no se lee ningún precio, cuota ni mercado.
 """
@@ -80,6 +82,27 @@ class Espn:
         return {t.get("displayName"): [f"{i['athlete']['displayName']} ({i.get('status', '?')})"
                                        for i in t.get("injuries", [])] for t in d.get("injuries", [])}
 
+    def plantillas(self, liga, equipos):
+        archivo = os.path.join(CACHE, f"espn_plantillas_{liga.lower()}_{date.today()}.json")
+        guardado = red.leer_json(archivo, {})
+        ids = {}
+        if set(equipos) - set(guardado):
+            for ruta in self.RUTAS[liga]:
+                d = red.pedir(self.URL.format(ruta, "teams"), {"limit": 1000})
+                for t in d["sports"][0]["leagues"][0].get("teams", []):
+                    ids.setdefault(t["team"]["displayName"], (ruta, t["team"]["id"]))
+        def una(eq):
+            atletas = []
+            for a in red.pedir(self.URL.format(ids[eq][0], f"teams/{ids[eq][1]}/roster")).get("athletes", []):
+                atletas += a.get("items", [a])   # NFL y MLB agrupan por posición
+            return [f"{a.get('displayName', '?')} · {a.get('position', {}).get('abbreviation', '')}" for a in atletas]
+        faltan = [eq for eq in equipos if eq not in guardado and eq in ids]
+        for eq, (lista, error) in zip(faltan, red.en_paralelo(una, faltan)):
+            if not error:
+                guardado[eq] = lista
+        red.guardar_json(archivo, guardado)
+        return guardado
+
 class Archivo:
     """Lee los partidos ya preparados de una carpeta: <carpeta>/<liga>.json = {"partidos": [...], "lesiones": {...}}."""
     publicable = False
@@ -96,6 +119,9 @@ class Archivo:
 
     def lesiones(self, liga):
         return self._leer(liga).get("lesiones")
+
+    def plantillas(self, liga, equipos):
+        return self._leer(liga).get("plantillas", {})
 
 def ordenar(juegos):
     return sorted((dict(j, fecha=datetime.fromisoformat(j["fecha"]).astimezone(timezone.utc)) for j in juegos),

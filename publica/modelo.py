@@ -35,7 +35,7 @@ def dos_resultados(liga, juegos):
             mes, w = actual, _aprender(hist)
         if mes:
             q = _aplicar(w, x, p)
-            if j["pre"]:
+            if not j["fin"]:
                 probs[id(j)] = [q, 1 - q]
             elif real is not None:
                 prueba.append((j, [q, 1 - q], 0 if real == 1 else 1))
@@ -59,7 +59,7 @@ def tres_resultados(juegos):
         vistas += meses[mes]
     proximos = {}
     for j in juegos:
-        if j["pre"] and min(n.get(j["local"], 0), n.get(j["visita"], 0)) >= 10:
+        if not j["fin"] and min(n.get(j["local"], 0), n.get(j["visita"], 0)) >= 10:
             m = futbol.poisson(*goles(j))
             proximos[id(j)] = [futbol.prob(m, c) for c in (lambda i, k: i > k, lambda i, k: i == k, lambda i, k: i < k)]
     return aprende.futbol(juegos, vistas, proximos)[0], prueba
