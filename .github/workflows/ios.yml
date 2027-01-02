@@ -3,7 +3,7 @@ name: App de iPhone y iPad
 on:
   push:
     branches: [claude/project-thread-5ivkfh]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "!ios/capturas/**", ".github/workflows/ios.yml"]
 permissions:
   contents: write   # guarda las capturas en ios/capturas de esta misma rama
 concurrency:
@@ -11,20 +11,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compilar:
-    runs-on: macos-26-intel   # los Mac arm64 de GitHub están saturados; antes de abril de 2027 hará falta xcode-27
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # dos tipos de Mac porque los arm64 a veces están saturados; antes de abril de 2027 hará falta xcode-27
+        mac: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen && cd ios && xcodegen generate
-      - name: Compilar, probar y hacer capturas
-        run: |
-          bash ios/capturas.sh
-      - name: Guardar capturas y resultado
-        if: always()
-        run: |
+      - run: |
           git config user.name bot
           git config user.email bot@users.noreply.github.com
-          git add ios/capturas
-          git commit -m "Capturas de la app" || exit 0
-          git pull --rebase origin "$GITHUB_REF_NAME"
-          git push origin "HEAD:$GITHUB_REF_NAME"
+          brew install xcodegen && cd ios && xcodegen generate
+      - name: Compilar, probar y hacer capturas
+        run: bash ios/capturas.sh ${{ matrix.mac }} "bash guardar.sh"
