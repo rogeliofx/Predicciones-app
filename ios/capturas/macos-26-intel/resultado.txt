@@ -10,3 +10,5 @@ Test Case '-[Pruebas.Pruebas testLeeLosDatos]' passed (0.035 seconds).
 Test Case '-[Pruebas.Pruebas testSorpresasSonPocoProbables]' passed (0.033 seconds).
 Test Case '-[Pruebas.Pruebas testSuscripcion]' passed (8.993 seconds).
 Test Case '-[Pruebas.Pruebas testVariosALaVez]' passed (0.033 seconds).
+07:46:58 listo: ipad
+07:49:08 no abre: ipad-calentar
