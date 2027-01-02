@@ -387,7 +387,7 @@ footer{text-align:center;margin:36px 0 12px;color:#93ab9a}
 footer img{width:64px;height:64px;border-radius:16px;padding:0;display:block;margin:0 auto 8px;background:none}
 </style>"""
 GUION = """<script>
-const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button')], q=document.getElementById('q');
+const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button[data-s]')], q=document.getElementById('q');
 function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.toggle('on',b.dataset.s===id))}
 const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const fichas=[...document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details')].map(d=>[d,limpio(d.querySelector('summary').textContent)]);
@@ -543,7 +543,7 @@ def pagina(filas, errores):
     return (f'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<meta name="apple-mobile-web-app-capable" content="yes"><title>Pro Edge AI</title><meta name="apple-mobile-web-app-title" content="Pro Edge AI"><meta name="theme-color" content="#07110b"><link rel="apple-touch-icon" href="icono.png"><link rel="icon" href="icono.png">{ESTILO}{bloqueo.CABECERA}'
             f'<h1><img src="icono.png" alt="">Pro Edge <span>AI</span></h1><p>Actualizado {hoy}. El número grande es la conclusión de la app: datos de los equipos combinados con Kalshi (sin modelo, solo Kalshi). No hay garantías.</p>'
-            f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
+            f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p>{bloqueo.BOTON}<nav><input id="q" type="search" placeholder="Buscar equipo…">'
             '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button>'
             f'{botones}<button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Mejor cuota</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
             '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
