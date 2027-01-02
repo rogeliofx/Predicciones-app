@@ -1,6 +1,6 @@
 """Pruebas rápidas y sin internet de los cálculos que más daño hacen si fallan. Ejecutar: python -m unittest discover pruebas"""
 import glob, json, math, os, py_compile, sys, unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(RAIZ)
@@ -189,6 +189,20 @@ class Calculos(unittest.TestCase):
         simulador.cerrar(c, datetime(2027, 1, 3, 12, tzinfo=timezone.utc), lambda u, q: {"markets": [dict(ticker=t, result="no" if t == pierde else "yes") for t in q["tickers"].split(",")]})
         self.assertEqual(c["abiertas"], [])
         self.assertAlmostEqual(c["libre"], libre + sum(x["n"] for x in antes[1:]), places=2)
+
+    def test_ideas_una_compra_por_partido_y_regla(self):
+        ahora = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+        def fila(liga, clase, resto, precio, si=True, minutos=60):
+            return dict(liga=liga, tipo="Partido · " + clase, pick="x → " + ("SÍ: y" if si else "NO: y"), precio=precio, mid=precio, ticker=f"KX{liga}{clase}-{resto}",
+                        fecha=ahora + timedelta(minutes=minutos), partido=resto.split("-")[0])
+        filas = [fila("NBA", "GAME", "AB-A", .8), fila("NBA", "SPREAD", "AB-A11", .5), fila("NBA", "SPREAD", "AB-A11", .52, False), fila("NBA", "SPREAD", "AB-A21", .2),
+                 fila("NBA", "SPREAD", "AB-A21", .82, False), fila("NBA", "GAME", "CD-C", .6), fila("NBA", "SPREAD", "CD-C11", .3),   # C no es favorito claro
+                 fila("NFL", "GAME", "EF-E", .75), fila("NFL", "SPREAD", "EF-E8", .55), fila("NFL", "GAME", "GH-G", .75, True, 600), fila("NFL", "SPREAD", "GH-G8", .55, True, 600)]
+        c = dict(capital=1000.0, libre=1000.0, abiertas=[], cerradas=[], curva=[])
+        for _ in range(2):   # la segunda pasada no repite compras
+            simulador.comprar_ideas(c, filas, lambda f: f["mid"], ahora)
+        self.assertEqual(sorted((x["ticker"], x["si"]) for x in c["abiertas"]), [("KXNBASPREAD-AB-A11", True), ("KXNBASPREAD-AB-A21", False), ("KXNFLSPREAD-EF-E8", True)])
+        self.assertTrue(all(18 < x["pagado"] <= 20 for x in c["abiertas"]))
 
     def test_combo_espera_a_todos_los_partidos(self):
         x = dict(ticker="A+B", si=True, n=10, pagado=3.3, f="2027-01-03T01:00:00+00:00", piernas=[dict(t="A", f="2027-01-02T01:00:00+00:00"), dict(t="B", f="2027-01-03T01:00:00+00:00")])

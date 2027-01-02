@@ -1,14 +1,15 @@
-"""Tres cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
+"""Cuatro cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
 
 Principal (principal.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
 Medición (medicion.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
 Combos (combos.json): combos de 2 o 3 partidos muy probables que, si aciertan, cobran cerca del doble de lo puesto. Su precio es una estimación.
+Ideas (ideas.json): reglas fijas sobre favoritos, escritas antes de jugarse los partidos, para comprobarlas con partidos nuevos.
 No aparecen en la app: las lee la oficina del proyecto."""
-import itertools, math
+import itertools, math, re
 from datetime import datetime, timedelta, timezone
 import combos_dia, poly, red
 
-RUTA, FUERTE, COMBOS = "simulacion/medicion.json", "simulacion/principal.json", "simulacion/combos.json"
+RUTA, FUERTE, COMBOS, IDEAS = (f"simulacion/{n}.json" for n in ("medicion", "principal", "combos", "ideas"))
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
 CAPITAL, RIESGO = 1000.0, .5           # capital inicial y parte máxima en juego a la vez
 VENTAJA = .005                        # la app ve al menos medio punto más de lo que cuesta, comisión incluida
@@ -17,6 +18,11 @@ POR_PARTIDO, HORAS = 3, 36            # compras por partido y antelación máxim
 MINIMA, MAXIMA = .2, .5               # parte del capital en cada compra de la cuenta principal
 PEOR = -.005                          # la principal compra si cuesta, como mucho, medio punto más de lo que ve la app
 COBRO, PROBABLE = (1.9, 2.25), .7     # lo que cobra un combo por cada dólar puesto (se busca el doble) y lo mínimo que la app da a cada partido
+# reglas en prueba desde el 2027-01-02 con favoritos de 70¢ o más: (nombre, liga, diferencia de puntos, lado). No cambiarlas a mitad de la prueba.
+REGLAS = [("NFL: el favorito gana por 7 o más", "NFL", (6.5, 8.5), True),
+          ("NBA: el favorito gana por 10 o más", "NBA", (9.5, 10.5), True),
+          ("NBA: el favorito no gana por 20 o más", "NBA", (19.5, 22), False)]
+FAVORITO, PARTE_IDEA, ANTES = .7, .02, 130   # precio mínimo del favorito, parte del capital inicial y minutos antes del partido
 
 def comision(sitio, n, precio, tasa):
     c = (.07 if sitio == "Kalshi" else tasa) * n * precio * (1 - precio)
@@ -156,6 +162,29 @@ def comprar_combos(c, filas, final, ahora, permitidos=None):
         c["libre"] = round(c["libre"] - pagado, 2)
         usados |= {(p["g"], p["f"]) for p in k}
 
+def comprar_ideas(c, filas, final, ahora):
+    """Una compra pequeña, siempre igual, por partido y regla, poco antes de empezar y solo en Kalshi."""
+    hechas = {(x["motivo"], x["g"], x["f"]) for x in c["abiertas"] + c["cerradas"]}
+    precios = {}
+    for f in filas:   # {(liga, partido y equipo): {línea: {lado: fila}}}; la línea 0 es ganar el partido
+        m = re.fullmatch(r"KX(NBA|NFL)(GAME|SPREAD)-(\w+-[A-Z]+)(\d*)", f.get("ticker") or "")
+        if m and bool(m[4]) == (m[2] == "SPREAD") and ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(minutes=ANTES):
+            precios.setdefault((m[1], m[3]), {}).setdefault(int(m[4]) - .5 if m[4] else 0, {})["→ SÍ:" in f["pick"]] = f
+    for (liga, _), lineas in sorted(precios.items()):
+        gana = lineas.get(0, {}).get(True)
+        if not gana or not FAVORITO <= gana["precio"] < 1:
+            continue
+        for nombre, de, (desde, hasta), si in REGLAS:
+            f = next((lineas[k][si] for k in sorted(lineas) if k and desde <= k <= hasta and si in lineas[k] and .01 < lineas[k][si]["precio"] < .99), None)
+            if de != liga or not f or (nombre, f["partido"], f["fecha"].isoformat()) in hechas:
+                continue
+            tope = min(PARTE_IDEA * c["capital"], c["libre"])
+            n = int(tope / f["precio"])
+            while n and n * f["precio"] + comision("Kalshi", n, f["precio"], .07) > tope + 1e-9:
+                n -= 1
+            if n:
+                anotar(c, f, "Kalshi", n, f["precio"], round(n * f["precio"] + comision("Kalshi", n, f["precio"], .07), 2), final(f), nombre, ahora)
+
 def comprar(c, filas, final, ahora):
     """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""
     opciones = candidatas(filas, final, ahora, .05, .95)
@@ -225,4 +254,4 @@ def actualizar(filas, final, ahora=None):
     ahora = ahora or datetime.now(timezone.utc)
     def combos(c, filas, final, ahora):
         comprar_combos(c, filas, final, ahora, combos_dia.permitidos([]))
-    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos)))
+    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos), (IDEAS, comprar_ideas)))
