@@ -170,6 +170,31 @@ class Calculos(unittest.TestCase):
         self.assertAlmostEqual(simulador.parte_fuerte(.5), .2)
         self.assertAlmostEqual(simulador.parte_fuerte(.95), .5)
 
+    def test_combos_simulados_buscan_el_doble(self):
+        ahora = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+        filas = [dict(liga="NBA", tipo="Partido · GAME", pick="Gana → SÍ: y", precio=pr, mid=pr - .01, equipos=pr, modelo=True, ticker=f"E{i}-{pr}", final=pr,
+                      fecha=datetime(2027, 1, 2, 18 + i % 4, tzinfo=timezone.utc), partido=f"A{i} @ B{i}") for i in range(12) for pr in (.58, .7)]
+        c = dict(libre=1000.0, abiertas=[], cerradas=[], curva=[])
+        simulador.comprar_combos(c, filas, lambda f: f["final"], ahora)
+        self.assertTrue(c["abiertas"])
+        for x in c["abiertas"]:
+            self.assertIn(len(x["piernas"]), (2, 3))
+            self.assertTrue(1.75 <= (x["n"] - x["pagado"]) / x["pagado"] <= 2.35)
+            self.assertTrue(190 <= x["pagado"] <= 200)
+        partidos = [p["g"] for x in c["abiertas"] for p in x["piernas"]]
+        self.assertEqual(len(partidos), len(set(partidos)))
+        pierde = c["abiertas"][0]["piernas"][0]["t"]   # el primero falla en un partido; los demás aciertan todo
+        antes, libre = [dict(x) for x in c["abiertas"]], c["libre"]
+        simulador.cerrar(c, datetime(2027, 1, 3, 12, tzinfo=timezone.utc), lambda u, q: {"markets": [dict(ticker=t, result="no" if t == pierde else "yes") for t in q["tickers"].split(",")]})
+        self.assertEqual(c["abiertas"], [])
+        self.assertAlmostEqual(c["libre"], libre + sum(x["n"] for x in antes[1:]), places=2)
+
+    def test_combo_espera_a_todos_los_partidos(self):
+        x = dict(ticker="A+B", si=True, n=10, pagado=3.3, f="2027-01-03T01:00:00+00:00", piernas=[dict(t="A", f="2027-01-02T01:00:00+00:00"), dict(t="B", f="2027-01-03T01:00:00+00:00")])
+        c = dict(libre=0.0, abiertas=[x], cerradas=[])
+        simulador.cerrar(c, datetime(2027, 1, 2, 12, tzinfo=timezone.utc), lambda *a: {"markets": [dict(ticker="A", result="yes")]})
+        self.assertEqual(len(c["abiertas"]), 1)
+
     def test_simulacion_empate_paga_la_mitad(self):
         x = dict(ticker="A", si=False, n=10, pagado=5.2, f="2027-01-02T01:00:00+00:00")
         c = dict(libre=100.0, abiertas=[x], cerradas=[])
