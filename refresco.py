@@ -10,7 +10,7 @@ def guion(version):
     return GUION.replace("__VERSION__", json.dumps(version))
 
 GUION = """<script>
-(()=>{const VERSION=__VERSION__, CLAVE='proedge-estado', INTENTO='proedge-intento', todos=(s,x=document)=>[...x.querySelectorAll(s)];
+(()=>{const VERSION=__VERSION__, CLAVE='proedge-estado', INTENTO='proedge-intento', CAMPOS=['paga','kalshi','polymarket','fanduel'], todos=(s,x=document)=>[...x.querySelectorAll(s)];
 const leer=k=>{try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}};
 const escribir=(k,v)=>{try{sessionStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
 // nombre fijo de cada desplegable, aunque cambien su orden o su porcentaje
@@ -23,7 +23,7 @@ function guardar(){
  return escribir(CLAVE,{pestana:location.hash.slice(1)||'estudio',q:q.value,y:scrollY,
   abiertos:abiertos.map(d=>[llave(d),d.querySelectorAll(':scope>div>ul>li').length]),
   ancla:ancla&&[llave(ancla),ancla.getBoundingClientRect().top],
-  calc:todos('#calcpartidos select').map(eleccion).filter(Boolean),paga:document.getElementById('calcpaga')?.value,cobra:document.getElementById('calccobra')?.value});
+  calc:todos('#calcpartidos select').map(eleccion).filter(Boolean),...Object.fromEntries(CAMPOS.map(k=>[k,document.getElementById('calc'+k)?.value]))});
 }
 async function restaurar(){
  const e=leer(CLAVE); if(!e)return; sessionStorage.removeItem(CLAVE);
@@ -31,7 +31,7 @@ async function restaurar(){
  for(const c of e.calc||[]){
   const s=todos('#calcpartidos select').find(x=>!x.value), o=s&&[...s.options].find(o=>o.value&&o.parentElement.label===c[0]&&o.text.replace(/ \\([^(]*\\)$/,'')===c[1]);
   if(o){s.value=o.value;s.onchange()}}
- for(const k of ['paga','cobra']){const i=document.getElementById('calc'+k); if(i&&e[k]){i.value=e[k];i.oninput()}}
+ for(const k of CAMPOS){const i=document.getElementById('calc'+k); if(i&&e[k]){i.value=e[k];i.oninput()}}
  if(e.q) todos('details[open]').forEach(d=>d.open=false);
  let tocado=false; const toca=()=>tocado=true; ['touchstart','wheel','keydown'].forEach(t=>addEventListener(t,toca,{once:true,passive:true}));
  const buscarLlave=k=>todos('details').find(d=>llave(d)===k);

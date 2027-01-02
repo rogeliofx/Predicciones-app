@@ -5,6 +5,7 @@ comprar cada partido por separado, más un recargo, más la comisión."""
 import html, itertools, math
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+import poly
 import red
 from analista import costo
 
@@ -52,13 +53,27 @@ def candidatas(filas, final, permitidos):
 
 def pierna(f, final):
     return dict(t=f["ticker"], n=texto(f), g=f["partido"], l=f["liga"], f=f["fecha"].isoformat(), app=round(final(f), 4),
-                kalshi=round(f["mid"], 4), precio=round(f["precio"], 4), probado=f.get("estado") == "mejora a Kalshi")
+                kalshi=round(f["mid"], 4), precio=round(f["precio"], 4), probado=f.get("estado") == "mejora a Kalshi",
+                poly=[f["poly"]["precio"], f["poly"]["tasa"]] if (f.get("poly") or {}).get("combo") else None)
 
 def medir(piernas):
     """Probabilidad, precio estimado y resultado medio por cada $100."""
     app, kalshi, suma = (math.prod(p[k] for p in piernas) for k in ("app", "kalshi", "precio"))
     precio = min(suma * (1 + RECARGO), .99)
     return dict(app=app, kalshi=kalshi, precio=precio, costo=costo(precio), media=100 * (app / costo(precio) - 1))
+
+def cobros(piernas, m):
+    """[(sitio, cobro estimado por cada $100)], del mejor al peor. El recargo de Polymarket no se conoce: se usa el mismo."""
+    v = [("Kalshi", 100 / m["costo"])]
+    if all(p.get("poly") for p in piernas):
+        precio = min(math.prod(p["poly"][0] for p in piernas) * (1 + RECARGO), .99)
+        v.append(("Polymarket", 100 / poly.combo_poly(precio, max(p["poly"][1] for p in piernas))))
+    return sorted(v, key=lambda x: -x[1])
+
+def en_el_mejor(piernas):
+    """Las cuentas del combo con el precio del sitio que mejor paga."""
+    m = medir(piernas)
+    return dict(m, media=m["app"] * cobros(piernas, m)[0][1] - 100)
 
 def elegir(piernas):
     """Un combo por perfil. Nunca une dos mercados del mismo partido, porque uno influye en el otro."""
@@ -126,7 +141,7 @@ def decision(piernas, m):
     return "SOLO EN SIMULACIÓN", "la app ve margen, pero aún no ha demostrado que acierte más que Kalshi"
 
 def tarjeta(nombre, piernas, ahora):
-    e, m = html.escape, medir(piernas)
+    e, m = html.escape, en_el_mejor(piernas)
     hora = lambda p: datetime.fromisoformat(p["f"]).astimezone(FARGO).strftime("%d/%m %H:%M")
     marca = lambda p: ("" if p.get("r") is None else " ✅ acertó" if p["r"] == 1 else " ❌ falló" if p["r"] == 0 else f" · pagó {p['r']:.0%}")
     lista = "".join(f"<br>• <strong>{e(p['n'])}</strong> ({p['app']:.0%}){marca(p)}<br>{e(p['g'])} · {e(p['l'])} · {hora(p)}" for p in piernas)
@@ -136,9 +151,10 @@ def tarjeta(nombre, piernas, ahora):
     vale = min(m["app"], m["kalshi"])
     estado, razon = decision(piernas, m)
     return (cabeza + f"Pasan todos: app {m['app']:.0%} · Kalshi {m['kalshi']:.0%}<br>"
-            f"Pagas $100 y cobras unos ${100 / m['costo']:.0f} si aciertas (estimado); si falla uno, pierdes los $100<br>"
-            f"Según la app, de media {'ganas' if m['media'] > 0 else 'pierdes'} ${abs(m['media']):.1f} por cada $100<br>"
-            f"<strong>No pagues más de {100 * maximo(vale):.0f}¢ por contrato</strong>: por cada $100 deberías cobrar al menos ${100 / vale:.0f}, comisión incluida"
+            f"Por cada $100 cobrarías, si aciertas todos (estimado):<br>{poly.frase(cobros(piernas, m))}<br>"
+            f"Si falla uno, pierdes los $100<br>"
+            f"Según la app, en el mejor sitio de media {'ganas' if m['media'] > 0 else 'pierdes'} ${abs(m['media']):.1f} por cada $100<br>"
+            f"<strong>No pagues más de {100 * maximo(vale):.0f}¢ por contrato en Kalshi</strong>. En cualquier sitio, por cada $100 deberías cobrar al menos ${100 / vale:.0f}, comisión incluida"
             f"<br><strong>{estado}</strong>: {razon}.</small></li>")
 
 def resumen(h):
@@ -174,7 +190,7 @@ def actualizar(filas, final, errores, ahora=None):
     red.guardar_json(RUTA, h)
     # los fijados se muestran con los números de ahora
     actual = {f["ticker"]: pierna(f, final) for f in filas if f["modelo"] and f.get("ticker") and "→ SÍ:" in f["pick"]}
-    de_hoy = {n: [dict(p, **{k: v for k, v in actual.get(p["t"], {}).items() if k in ("app", "kalshi", "precio", "probado")})
+    de_hoy = {n: [dict(p, **{k: v for k, v in actual.get(p["t"], {}).items() if k in ("app", "kalshi", "precio", "probado", "poly")})
                   for p in h[f"{hoy}|{n}"]["piernas"]] for n in PERFILES if f"{hoy}|{n}" in h}
     de_manana = elegir([p for p in futuras if dia(p["f"]) == manana])
     def orden(nc):   # del más probable al menos; los que ya empezaron, al final
@@ -184,10 +200,11 @@ def actualizar(filas, final, errores, ahora=None):
             return f"<h2>{titulo}</h2><p>No hay partidos suficientes que cumplan las condiciones.</p>"
         abiertos = [c for c in combos.values() if all(datetime.fromisoformat(p["f"]) > ahora for p in c)]
         aviso = ("<p><strong>Ninguno de estos combos compensa al precio estimado.</strong> Lo prudente es no comprar.</p>"
-                 if abiertos and all(decision(c, medir(c))[0] == "NO COMPENSA" for c in abiertos) else "")
+                 if abiertos and all(decision(c, en_el_mejor(c))[0] == "NO COMPENSA" for c in abiertos) else "")
         return f"<h2>{titulo}</h2><p>{nota}</p>{aviso}<ul>{''.join(tarjeta(n, c, ahora) for n, c in sorted(combos.items(), key=orden))}</ul>"
     return (bloque(f"Combos de hoy, {hoy:%d/%m}", "Del más probable al menos. Se eligen al empezar el día y ya no cambian; los números sí se actualizan.", de_hoy)
             + bloque(f"Avance de mañana, {manana:%d/%m}", "Pueden cambiar hasta que empiece el día.", de_manana)
             + "<p><small>Cuanto más paga un combo, menos veces acierta. El precio es una estimación: los partidos por separado, un "
-            f"{RECARGO:.0%} de recargo (visto en solo 13 combos públicos) y la comisión. Mira el precio real en Kalshi antes de decidir. "
+            f"{RECARGO:.0%} de recargo (visto en solo 13 combos públicos) y la comisión. En Polymarket se supone el mismo recargo, sin comprobar. "
+            "Mira el precio real en cada sitio antes de decidir. "
             "El cálculo supone que un partido no influye en otro.</small></p>" + resumen(h))

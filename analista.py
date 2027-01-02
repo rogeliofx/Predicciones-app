@@ -2,6 +2,7 @@
 import html
 from datetime import datetime, timezone
 import equipos
+import poly
 
 def costo(precio):
     return precio + .07 * precio * (1 - precio)
@@ -99,8 +100,9 @@ def analizar(filas, grupos, INFO, logo):
                  f"Estudio propio (sin mirar Kalshi): {f['equipos']:.0%}"
                  f"{' · casas de apuestas: ' + format(f['casas'], '.0%') if f.get('casas') is not None else ''}"
                  f" · Kalshi: {f['mid']:.0%} · final: {f['comb']:.0%}<br>"
-                 f"<strong>{decision}</strong>: {razon}. Costo con comisión {costo(f['precio']):.0%} · "
+                 f"<strong>{decision}</strong>: {razon}. Costo en Kalshi con comisión {costo(f['precio']):.0%} · "
                  f"margen según el estudio {ventaja * 100:+.1f} puntos.</p>"
+                 f"<p><strong>Dónde paga mejor {e(eq)}</strong> (cobro por cada $100 si acierta):<br>{poly.frase(poly.cobros(f))}</p>"
                  f"<p><strong>A favor ({len(favor)})</strong>{lista(favor)}<br><strong>En contra ({len(contra)})</strong>{lista(contra)}</p>"
                  f"<p><strong>Lesiones ({nota_bajas(f)}):</strong> {e(bajas)}</p>")
         otros = [x for x in lst if x["tipo"] not in ("Partido · GAME", "GAME") and .2 <= x["precio"] <= .85
