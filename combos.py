@@ -10,14 +10,14 @@ FARGO = ZoneInfo("America/Chicago")
 MAXIMO = 3   # partidos por combo
 
 def opciones(filas, final):
-    """[(partido, [[resultado, prob. de la app, prob. de Kalshi]])] de quién gana o empata, por fecha."""
+    """[(partido, [[resultado, prob. de la app, prob. de Kalshi]])] de quién gana o empata, del partido más probable al menos."""
     juegos = {}
     for f in filas:
         if f["tipo"] in ("Partido · GAME", "GAME", "Empate") and "→ SÍ:" in f["pick"]:
             nombre = "Empate" if f["tipo"] == "Empate" else "Gana " + f["pick"].split("SÍ: ")[-1]
             juegos.setdefault((f["fecha"], f["partido"], f["liga"]), {})[nombre] = [round(final(f), 4), round(f["mid"], 4)]
     salida = []
-    for (fecha, partido, liga), res in sorted(juegos.items(), key=lambda kv: (kv[0][0].astimezone(timezone.utc), kv[0][1])):
+    for (fecha, partido, liga), res in sorted(juegos.items(), key=lambda kv: (-max(p[0] for p in kv[1].values()), kv[0][0].astimezone(timezone.utc), kv[0][1])):
         titulo = f"{partido} · {liga} · {fecha.astimezone(FARGO).strftime('%d/%m %H:%M')}"
         salida.append((titulo, [[n, *p] for n, p in sorted(res.items(), key=lambda kv: -kv[1][0])]))
     return salida

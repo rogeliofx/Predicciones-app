@@ -177,14 +177,16 @@ def actualizar(filas, final, errores, ahora=None):
     de_hoy = {n: [dict(p, **{k: v for k, v in actual.get(p["t"], {}).items() if k in ("app", "kalshi", "precio", "probado")})
                   for p in h[f"{hoy}|{n}"]["piernas"]] for n in PERFILES if f"{hoy}|{n}" in h}
     de_manana = elegir([p for p in futuras if dia(p["f"]) == manana])
+    def orden(nc):   # del más probable al menos; los que ya empezaron, al final
+        return any(datetime.fromisoformat(p["f"]) <= ahora for p in nc[1]), -medir(nc[1])["app"]
     def bloque(titulo, nota, combos):
         if not combos:
             return f"<h2>{titulo}</h2><p>No hay partidos suficientes que cumplan las condiciones.</p>"
         abiertos = [c for c in combos.values() if all(datetime.fromisoformat(p["f"]) > ahora for p in c)]
         aviso = ("<p><strong>Ninguno de estos combos compensa al precio estimado.</strong> Lo prudente es no comprar.</p>"
                  if abiertos and all(decision(c, medir(c))[0] == "NO COMPENSA" for c in abiertos) else "")
-        return f"<h2>{titulo}</h2><p>{nota}</p>{aviso}<ul>{''.join(tarjeta(n, c, ahora) for n, c in combos.items())}</ul>"
-    return (bloque(f"Combos de hoy, {hoy:%d/%m}", "Se eligen al empezar el día y ya no cambian; los números sí se actualizan.", de_hoy)
+        return f"<h2>{titulo}</h2><p>{nota}</p>{aviso}<ul>{''.join(tarjeta(n, c, ahora) for n, c in sorted(combos.items(), key=orden))}</ul>"
+    return (bloque(f"Combos de hoy, {hoy:%d/%m}", "Del más probable al menos. Se eligen al empezar el día y ya no cambian; los números sí se actualizan.", de_hoy)
             + bloque(f"Avance de mañana, {manana:%d/%m}", "Pueden cambiar hasta que empiece el día.", de_manana)
             + "<p><small>Cuanto más paga un combo, menos veces acierta. El precio es una estimación: los partidos por separado, un "
             f"{RECARGO:.0%} de recargo (visto en solo 13 combos públicos) y la comisión. Mira el precio real en Kalshi antes de decidir. "

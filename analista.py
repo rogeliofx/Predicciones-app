@@ -111,13 +111,14 @@ def analizar(filas, grupos, INFO, logo):
                       f"final {x['comb']:.0%} · precio {x['precio']:.0%} · {veredicto(x)[0]}</p>")
         INFO[clave] = texto + INFO.get(clave, "")
         hora = fecha.strftime("%d/%m")
-        salida.append((("CANDIDATA", "SOLO EN SIMULACIÓN", "NO OPERAR").index(decision), -f["comb"],
-                       f"<details><summary>{''.join(map(logo, partido.split(' @ ')))}<b>{f['comb']:.0%}</b> {e(eq)}"
+        salida.append((-f["comb"],
+                       f"<details data-k=\"{e(partido)}\"><summary>{''.join(map(logo, partido.split(' @ ')))}<b>{f['comb']:.0%}</b> {e(eq)}"
                        f"<small>{liga} · {e(partido)} · {hora} · {decision}</small></summary>{texto}</details>"))
-    cuerpo = "".join(x[2] for x in sorted(salida, key=lambda x: x[:2])) or "<p>Sin partidos con datos suficientes ahora.</p>"
+    cuerpo = "".join(x[1] for x in sorted(salida, key=lambda x: x[0])) or "<p>Sin partidos con datos suficientes ahora.</p>"
     return ("<h2>Conclusión de la app</h2><p>Estudio automático de cada partido: temporada, forma, fuerza, localía, "
             "enfrentamientos, descanso y aprendizaje con partidos pasados. En NBA y NFL cuentan además las bajas, "
-            "el mariscal de campo, el cansancio y las casas de apuestas. No garantiza resultados.</p>" + cuerpo)
+            "el mariscal de campo, el cansancio y las casas de apuestas. No garantiza resultados.</p>"
+            "<p>De mayor a menor probabilidad. Que sea muy probable no significa que el precio compense: mira la decisión de cada partido.</p>" + cuerpo)
 
 def nota_bajas(f):
     if not f.get("experto"):
