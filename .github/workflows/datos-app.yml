@@ -1,0 +1,40 @@
+# Prueba la conexión con el proveedor de datos de la app. No publica nada: el registro es público, así que solo muestra totales.
+name: Datos de la app
+on:
+  push:
+    branches: [claude/project-thread-5ivkfh]
+    paths: ["publica/**", ".github/workflows/datos-app.yml"]
+permissions:
+  contents: read
+jobs:
+  datos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BALLDONTLIE_API_KEY: ${{ secrets.BALLDONTLIE_API_KEY }}
+      BALLDONTLIE_LIGAS: ${{ vars.BALLDONTLIE_LIGAS }}
+      BALLDONTLIE_POR_MINUTO: ${{ vars.BALLDONTLIE_POR_MINUTO }}
+      PUBLICA_PROVEEDOR: balldontlie
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests numpy
+      - run: python -m unittest publica.prueba
+      - if: env.BALLDONTLIE_API_KEY == ''
+        run: echo "::notice::Falta el secreto BALLDONTLIE_API_KEY"
+      - if: env.BALLDONTLIE_API_KEY != ''
+        uses: actions/cache@v4
+        with:
+          path: publica/cache
+          key: balldontlie-${{ github.run_id }}
+          restore-keys: balldontlie-
+      - if: env.BALLDONTLIE_API_KEY != ''
+        run: |
+          python -m publica.generar
+          python - <<'FIN'
+          import json
+          d = json.load(open("publica/salida/datos.json", encoding="utf-8"))
+          print("::notice::" + " · ".join(f"{c['liga']}: acierta {c['acierto']:.1%} de {c['partidos']}" for c in d["calidad"])
+                + f" · {len(d['partidos'])} partidos próximos")
+          FIN

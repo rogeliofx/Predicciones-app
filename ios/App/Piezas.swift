@@ -76,18 +76,21 @@ struct Rejilla<Contenido: View>: View {
 }
 
 struct FiltroLiga: View {
+    @Environment(Almacen.self) private var almacen
     @Binding var liga: String
+    /// Solo los deportes que trae el archivo de datos.
+    private var opciones: [String] { ligas.filter { l in almacen.datos?.calidad.contains { $0.liga == l } ?? false } }
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        if opciones.count > 1 { ScrollView(.horizontal, showsIndicators: false) {
             HStack {
-                ForEach(["Todos"] + ligas, id: \.self) { l in
+                ForEach(["Todos"] + opciones, id: \.self) { l in
                     Button(l) { liga = l }.font(.subheadline.bold()).padding(.horizontal, 14).padding(.vertical, 10)
                         .background(liga == l ? Color.accentColor : Color.tarjeta, in: .capsule)
                         .foregroundStyle(liga == l ? .black : Color.accentColor).buttonStyle(.plain)
                         .accessibilityAddTraits(liga == l ? .isSelected : [])
                 }
             }
-        }
+        } }
     }
 }
 

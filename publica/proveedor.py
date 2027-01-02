@@ -107,22 +107,35 @@ class Espn:
         return guardado
 
 class Balldontlie:
-    """Proveedor con permiso de uso comercial. De momento solo la NBA, que entra en su plan gratis.
+    """Proveedor con permiso de uso comercial. Solo nombres y resultados: no da derecho a usar logos.
 
-    La clave va en la variable BALLDONTLIE_API_KEY (un secreto de GitHub), nunca en el código ni en la app.
-    Hecho con su documentación (https://docs.balldontlie.io/); falta probarlo con una clave real.
+    Variables: BALLDONTLIE_API_KEY, la clave (un secreto de GitHub, nunca en el código ni en la app);
+    BALLDONTLIE_LIGAS, las contratadas, separadas por comas (ver RUTAS); BALLDONTLIE_POR_MINUTO, peticiones del plan.
+    Hecho con su documentación (https://www.balldontlie.io/docs); falta probarlo con una clave real.
     """
     publicable = True
-    ligas = ("NBA",)
-    URL = "https://api.balldontlie.io/v1/"
-    POR_MINUTO = int(os.environ.get("BALLDONTLIE_POR_MINUTO", 5))   # plan gratis: 5; de pago: 60
+    URL = "https://api.balldontlie.io/"
+    # nombre: (deporte, torneo, ruta de partidos, parámetro de temporada, mes en que empieza la temporada)
+    RUTAS = {"NBA": ("NBA", "NBA", "v1/games", "seasons[]", 9), "NFL": ("NFL", "NFL", "nfl/v1/games", "seasons[]", 8),
+             "MLB": ("MLB", "MLB", "mlb/v1/games", "seasons[]", 3),
+             "EPL": ("Fútbol", "Premier League", "epl/v2/matches", "season", 8),
+             "LALIGA": ("Fútbol", "LaLiga", "laliga/v1/matches", "season", 8),
+             "SERIEA": ("Fútbol", "Serie A", "seriea/v1/matches", "season", 8),
+             "BUNDESLIGA": ("Fútbol", "Bundesliga", "bundesliga/v1/matches", "season", 8),
+             "LIGUE1": ("Fútbol", "Ligue 1", "ligue1/v1/matches", "season", 8),
+             "UCL": ("Fútbol", "Champions League", "ucl/v1/matches", "seasons[]", 7)}
+    ANULADOS = ("postponed", "canceled", "abandoned", "suspended", "unknown")
 
     def __init__(self):
         self.clave, self.ultima = os.environ["BALLDONTLIE_API_KEY"], 0.0
+        self.contratadas = [x.strip().upper() for x in (os.environ.get("BALLDONTLIE_LIGAS") or "NBA").split(",")]
+        self.por_minuto = int(os.environ.get("BALLDONTLIE_POR_MINUTO") or 5)   # plan gratis: 5; de pago: 60
+        deportes = {self.RUTAS[x][0] for x in self.contratadas}
+        self.ligas = tuple(x for x in LIGAS if x in deportes)
 
     def _pedir(self, camino, params):
         for intento in range(4):
-            time.sleep(max(0, self.ultima + 60 / self.POR_MINUTO - time.monotonic()))
+            time.sleep(max(0, self.ultima + 60 / self.por_minuto - time.monotonic()))
             self.ultima = time.monotonic()
             r = requests.get(self.URL + camino, params=params, headers={"Authorization": self.clave}, timeout=30)
             if r.status_code != 429 and r.status_code < 500:
@@ -131,48 +144,80 @@ class Balldontlie:
         r.raise_for_status()
         return r.json()
 
-    def _juegos(self, **params):
-        """Todas las páginas de una consulta, ya con la forma que usa el modelo."""
+    def _partido(self, g, liga, nombres):
+        """Un partido del proveedor con la forma que usa el modelo, o None si no cuenta."""
+        deporte, torneo = self.RUTAS[liga][:2]
+        estado = g.get("status_state")
+        if estado in self.ANULADOS or g.get("postponed") or g.get("season_type") in ("spring_training", "preseason"):
+            return None
+        def equipo(lado):
+            if nombres is not None:
+                return nombres[g[f"{lado}_team_id"]]
+            t = g.get(f"{lado}_team")
+            return (t.get("full_name") or t.get("display_name") or t["name"]) if isinstance(t, dict) else g[f"{lado}_team_name"]
+        def marcador(lado):
+            if deporte == "MLB":
+                d = g.get(f"{lado}_team_data") or {}
+                return [d.get("runs") or 0, d.get("inning_scores") or []]
+            if deporte == "Fútbol":
+                mitades = [g.get(f"{m}_half_{lado}_score") for m in ("first", "second")]
+                if None not in mitades:   # cuentan los 90 minutos, sin prórroga
+                    return [sum(mitades), mitades]
+                return [g.get(f"{lado}_score") or 0, []]
+            prefijo = lado if deporte == "NBA" else f"{lado}_team"
+            claves = [f"{prefijo}_{x}" for x in ("q1", "q2", "q3", "q4", "ot", "ot1", "ot2", "ot3")]
+            return [g.get(f"{lado}_team_score") or 0, [g[k] for k in claves if g.get(k) is not None]]
+        fuera = "away" if deporte in ("MLB", "Fútbol") else "visitor"
+        fecha = g.get("datetime") or g["date"]
+        if len(fecha) == 10:   # solo el día
+            fecha += "T23:00:00Z"
+        return dict(fecha=fecha.replace("Z", "+00:00"), torneo=torneo, local=equipo("home"), visita=equipo(fuera), neutral=False,
+                    marc={"home": marcador("home"), "away": marcador(fuera)}, fin=estado == "final", pre=estado in ("scheduled", "delayed"))
+
+    def _juegos(self, liga, nombres, params):
         salida, cursor = {}, None
         while True:
-            d = self._pedir("games", dict(params, per_page=100, **({"cursor": cursor} if cursor else {})))
+            d = self._pedir(self.RUTAS[liga][2], dict(params, per_page=100, **({"cursor": cursor} if cursor else {})))
             for g in d["data"]:
-                estado = g.get("status_state")
-                if estado in ("postponed", "canceled", "abandoned", "suspended", "unknown") or g.get("postponed"):
-                    continue
-                def periodos(lado):
-                    return [g[k] for k in [f"{lado}_{x}" for x in ("q1", "q2", "q3", "q4", "ot1", "ot2", "ot3")] if g.get(k) is not None]
-                salida[str(g["id"])] = dict(
-                    fecha=(g.get("datetime") or g["date"] + "T23:00:00Z").replace("Z", "+00:00"), torneo="NBA",
-                    local=g["home_team"]["full_name"], visita=g["visitor_team"]["full_name"], neutral=False,
-                    marc={"home": [g.get("home_team_score") or 0, periodos("home")], "away": [g.get("visitor_team_score") or 0, periodos("visitor")]},
-                    fin=estado == "final", pre=estado in ("scheduled", "delayed"))
+                j = self._partido(g, liga, nombres)
+                if j:
+                    salida[str(g["id"])] = j
             cursor = d.get("meta", {}).get("next_cursor")
             if not cursor:
                 return salida
 
-    def partidos(self, liga):
-        archivo, hoy = os.path.join(CACHE, "balldontlie_nba.json"), date.today()
+    def _liga(self, liga, hoy):
+        deporte, _, ruta, parametro, empieza = self.RUTAS[liga]
+        archivo = os.path.join(CACHE, f"balldontlie_{liga.lower()}.json")
         guardado = red.leer_json(archivo, {})
-        actual = hoy.year if hoy.month >= 9 else hoy.year - 1
+        actual = hoy.year if hoy.month >= empieza else hoy.year - 1
+        nombres = None
+        if deporte == "Fútbol":   # los partidos solo traen el número de cada equipo
+            nombres = guardado.setdefault("equipos", {})
+            pendientes = [t for t in range(actual - 2, actual + 1) if str(t) not in nombres]
+            for t in pendientes:
+                nombres[str(t)] = {str(x["id"]): x["name"] for x in self._pedir(ruta.rsplit("/", 1)[0] + "/teams", {"season": t})["data"]}
+            nombres = {int(k): v for t in nombres.values() for k, v in t.items()}
         for t in (actual - 2, actual - 1):   # las temporadas cerradas se piden una sola vez
             if str(t) not in guardado:
-                guardado[str(t)] = self._juegos(**{"seasons[]": t})
-                red.guardar_json(archivo, guardado)
-        # de la actual, solo lo nuevo; los últimos días se repiten por si cambió algo
-        clave, vistos = f"{actual}", guardado.get(f"{actual}", {})
-        desde = guardado.get("hasta", f"{actual}-09-01") if vistos else f"{actual}-09-01"
-        nuevos = self._juegos(start_date=desde, end_date=str(hoy + timedelta(days=4)))
-        viejos = {k: j for k, j in vistos.items() if j["fecha"][:10] < desde}
-        todos = {**viejos, **nuevos}
-        corte = str(hoy - timedelta(days=5))
-        guardado[clave] = {k: j for k, j in todos.items() if j["fin"]}
-        guardado["hasta"] = corte
-        red.guardar_json(archivo, {k: v for k, v in guardado.items() if k == "hasta" or int(k) >= actual - 2})
-        return ordenar([j for t in (actual - 2, actual - 1) for j in guardado[str(t)].values()] + list(todos.values()))
+                guardado[str(t)] = self._juegos(liga, nombres, {parametro: t})
+                red.guardar_json(archivo, guardado)   # si algo falla después, no se repite
+        # de la actual, la primera vez todo; luego, solo los días que pueden haber cambiado
+        vistos, desde = guardado.get(str(actual), {}), date.fromisoformat(guardado.get("hasta", "2000-01-01"))
+        dias = [str(desde + timedelta(days=i)) for i in range((hoy - desde).days + 6)] if vistos and (hoy - desde).days < 20 else None
+        nuevos = self._juegos(liga, nombres, {"dates[]": dias} if dias else {parametro: actual})
+        todos = {**vistos, **nuevos}
+        guardado[str(actual)] = {k: j for k, j in todos.items() if j["fin"]}
+        guardado["hasta"] = str(hoy - timedelta(days=4))
+        red.guardar_json(archivo, {k: v for k, v in guardado.items() if not k.isdigit() or int(k) >= actual - 2})
+        limite = str(hoy + timedelta(days=5))
+        return [j for t in (actual - 2, actual - 1) for j in guardado[str(t)].values()] + [j for j in todos.values() if j["fecha"][:10] <= limite]
+
+    def partidos(self, liga):
+        return ordenar(j for x in self.contratadas if self.RUTAS[x][0] == liga for j in self._liga(x, date.today()))
 
     def lesiones(self, liga):
-        return None   # no entran en el plan gratis
+        return None   # solo en los planes de pago: añadir cuando se pueda ver una respuesta real
 
     def plantillas(self, liga, equipos):
         return {}
