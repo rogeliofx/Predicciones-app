@@ -1,0 +1,19 @@
+name: Pruebas del código
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ["**.py", ".github/workflows/pruebas.yml"]
+permissions:
+  contents: read
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests numpy
+      - run: python -m unittest discover pruebas
