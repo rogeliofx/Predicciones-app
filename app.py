@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Genera docs/index.html con probabilidades NFL, NBA y MLB. Requiere predictor_deportivo.py."""
-import base64, html, json, math, os, re, time
+import base64, glob, hashlib, html, json, math, os, re, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone, date
 from zoneinfo import ZoneInfo
 from urllib.parse import quote_plus
@@ -15,6 +16,7 @@ import control
 import vivo
 import analista
 import fuentes
+import red
 
 # segmento -> (primer período, último); None = partido completo
 Q = {"": None, "1Q": (0, 1), "2Q": (1, 2), "3Q": (2, 3), "4Q": (3, 4), "1H": (0, 2), "2H": (2, 4)}
@@ -26,30 +28,46 @@ CFG = {
 NOMBRE = {"": "Partido", "F5": "5 entradas", "RFI": "1ra entrada"}
 KAPI = "https://api.elections.kalshi.com/trade-api/v2/events"
 
-def descargar(ruta):
+CERRADOS = "docs/cache/{}.json"   # meses terminados: ya no cambian y no se vuelven a pedir
+
+def leer_mes(ruta, mes):
+    juegos = {}
+    for ev in red.pedir(base.ESPN.format(ruta), {"dates": mes, "limit": 500}).get("events", []):
+        if ev.get("season", {}).get("type") == 1:
+            continue
+        c = ev["competitions"][0]
+        L = {x["homeAway"]: x for x in c["competitors"]}
+        st = c["status"]["type"]
+        juegos[ev["id"]] = dict(id=ev["id"], fecha=ev["date"].replace("Z", "+00:00"),
+            local=L["home"]["team"]["displayName"], visita=L["away"]["team"]["displayName"],
+            marc={k: (int(L[k].get("score") or 0), [q.get("value", 0) for q in L[k].get("linescores", [])]) for k in L},
+            equipos={x["team"]["displayName"]: (x["team"].get("id"), x["team"].get("logo", "")) for x in L.values()},
+            ciudad=c.get("venue", {}).get("address", {}).get("city"), cubierto=c.get("venue", {}).get("indoor", False),
+            fin=st.get("completed", False), pre=st.get("state") == "pre", neutral=c.get("neutralSite", False))
+    return juegos
+
+def descargar(liga):
+    ruta, archivo = base.LIGAS[liga]["ruta"], CERRADOS.format(liga.lower())
     juegos, ini = {}, date.today() - timedelta(days=750)
     fin = date.today() + timedelta(days=4)
     meses, d = [], ini.replace(day=1)
     while d <= fin:
         meses.append(f"{d:%Y%m}")
         d = (d + timedelta(days=32)).replace(day=1)
-    for mes in meses:   # ESPN ya no acepta rangos de fechas
-        r = requests.get(base.ESPN.format(ruta), timeout=30, params={"dates": mes, "limit": 500})
-        r.raise_for_status()
-        for ev in r.json().get("events", []):
-            if ev.get("season", {}).get("type") == 1:
-                continue
-            c = ev["competitions"][0]
-            L = {x["homeAway"]: x for x in c["competitors"]}
-            st = c["status"]["type"]
-            juegos[ev["id"]] = dict(id=ev["id"],
-                fecha=datetime.fromisoformat(ev["date"].replace("Z", "+00:00")),
-                local=L["home"]["team"]["displayName"], visita=L["away"]["team"]["displayName"],
-                marc={k: (int(L[k].get("score") or 0), [q.get("value", 0) for q in L[k].get("linescores", [])]) for k in L},
-                equipos={x["team"]["displayName"]: (x["team"].get("id"), x["team"].get("logo", "")) for x in L.values()},
-                ciudad=c.get("venue", {}).get("address", {}).get("city"), cubierto=c.get("venue", {}).get("indoor", False),
-                fin=st.get("completed", False), pre=st.get("state") == "pre", neutral=c.get("neutralSite", False))
-    return sorted(juegos.values(), key=lambda j: j["fecha"])
+    guardados = red.leer_json(archivo, {})
+    faltan = [m for m in meses if m not in guardados]   # ESPN ya no acepta rangos de fechas
+    nuevos = {}
+    for mes, (datos, error) in zip(faltan, red.en_paralelo(lambda m: leer_mes(ruta, m), faltan)):
+        if error:
+            raise error
+        nuevos[mes] = datos
+    for mes in meses:
+        juegos.update(guardados.get(mes) or nuevos.get(mes) or {})
+    limite = f"{date.today() - timedelta(days=40):%Y%m}"
+    cerrados = {m: guardados[m] if m in guardados else nuevos[m] for m in meses if m < limite}
+    if cerrados != guardados:
+        red.guardar_json(archivo, cerrados)
+    return sorted((dict(j, fecha=datetime.fromisoformat(j["fecha"])) for j in juegos.values()), key=lambda j: j["fecha"])
 
 def puntos(j, lado, n):
     total, per = j["marc"][lado]
@@ -97,26 +115,18 @@ def eventos_kalshi():
         params = {"status": "open", "limit": 200, "with_nested_markets": "true"}
         if cursor:
             params["cursor"] = cursor
-        for intento in range(5):
-            r = requests.get(KAPI, params=params, timeout=30)
-            if r.status_code != 429:
-                break
-            time.sleep(2 ** intento)
-        r.raise_for_status()
-        d = r.json()
+        d = red.pedir(KAPI, params)
         todos += d.get("events", [])
         cursor = d.get("cursor")
         if not cursor:
             return todos
-        time.sleep(.2)
 
 INFO = {}
 
 def lesionados(ruta):
-    r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/injuries", timeout=30)
-    r.raise_for_status()
+    d = red.pedir(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/injuries")
     return {t.get("displayName"): [f"{i['athlete']['displayName']} ({i.get('status', '?')})"
-            for i in t.get("injuries", [])] for t in r.json().get("injuries", [])}
+            for i in t.get("injuries", [])] for t in d.get("injuries", [])}
 
 def forma(juegos, equipo, lado):
     res = []
@@ -151,12 +161,27 @@ def temporada(juegos, equipo):
     favor, contra = sum(a for a, _ in datos) / n, sum(b for _, b in datos) / n
     return f"Récord {g}-{n - g} · a favor {favor:.1f} · en contra {contra:.1f} · diferencia {favor - contra:+.1f}"
 
+PLANTILLAS, RUTA_PLANTILLAS = {}, "docs/cache/plantillas.json"
+
+def cargar_plantillas(horas=12):
+    ahora = time.time()
+    PLANTILLAS.update({k: v for k, v in red.leer_json(RUTA_PLANTILLAS, {}).items() if ahora - v[1] < horas * 3600})
+
 def plantilla(ruta, ident):
+    clave = f"{ruta}/{ident}"
+    if clave not in PLANTILLAS:
+        PLANTILLAS[clave] = [pedir_plantilla(ruta, ident), time.time()]
+    return PLANTILLAS[clave][0]
+
+def guardar_plantillas():
+    buenas = {k: v for k, v in PLANTILLAS.items() if v[0] != "<br>no disponible"}
+    if buenas != red.leer_json(RUTA_PLANTILLAS, {}):
+        red.guardar_json(RUTA_PLANTILLAS, buenas)
+
+def pedir_plantilla(ruta, ident):
     try:
-        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/teams/{ident}/roster", timeout=30)
-        r.raise_for_status()
         atletas = []
-        for a in r.json().get("athletes", []):
+        for a in red.pedir(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/teams/{ident}/roster").get("athletes", []):
             atletas += a.get("items", [a])   # NFL y MLB agrupan por posición
         return "".join(f"<br>{html.escape(a.get('displayName', '?'))} · {html.escape(a.get('position', {}).get('abbreviation', ''))}"
                        for a in atletas) or "<br>sin datos"
@@ -166,9 +191,7 @@ def plantilla(ruta, ident):
 def detalles(ruta, ident):
     """Datos extra del partido. Cada bloque se omite si ESPN no lo trae."""
     try:
-        r = requests.get(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/summary", params={"event": ident}, timeout=30)
-        r.raise_for_status()
-        d = r.json()
+        d = red.pedir(f"https://site.api.espn.com/apis/site/v2/sports/{ruta}/summary", {"event": ident})
     except Exception:
         return ""
     e, partes = html.escape, []
@@ -191,21 +214,22 @@ def detalles(ruta, ident):
     return "".join(partes)
 
 def contexto(liga, juegos, lesiones):
-    ahora, cache = datetime.now(timezone.utc), {}
-    for j in juegos:
-        if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
-            continue
+    ahora, cache, ruta = datetime.now(timezone.utc), {}, base.LIGAS[liga]["ruta"]
+    proximos = [j for j in juegos if j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)]
+    red.en_paralelo(lambda i: plantilla(ruta, i), {i for j in proximos for i, _ in j.get("equipos", {}).values() if i})
+    extras = [x for x, _ in red.en_paralelo(lambda j: detalles(ruta, j.get("id")), proximos)]
+    for j, extra in zip(proximos, extras):
         for eq, (ident, url) in j.get("equipos", {}).items():
             LOGOS[eq] = url
             if ident and eq not in cache:
-                cache[eq] = plantilla(base.LIGAS[liga]["ruta"], ident)
+                cache[eq] = plantilla(ruta, ident)
         texto = []
         for eq, lado, nombre in ((j["visita"], "away", "fuera"), (j["local"], "home", "en casa")):
             bajas = ", ".join(lesiones.get(eq, [])[:10]) or "sin datos"
             texto.append(f"<p>{logo(eq)} <strong>{html.escape(eq)}</strong><br>{temporada(juegos, eq)}<br>Últimos 5: {forma(juegos, eq, None)} · {nombre}: {forma(juegos, eq, lado)}"
                          f"<br>Lesionados: {html.escape(bajas)}</p>"
                          f"<details><summary>Plantilla</summary><p>{cache.get(eq, '<br>sin datos')}</p></details>")
-        texto.append(detalles(base.LIGAS[liga]["ruta"], j.get("id")))
+        texto.append(extra or "")
         q = quote_plus(f"{j['visita']} {j['local']}")
         texto.append(f'<p><a href="https://x.com/search?q={q}&f=live">Ver en X</a> · '
                      f'<a href="https://www.foxsports.com/{liga.lower()}">Ver en Fox Sports</a> · <a href="https://www.flashscore.com/">Ver en Flashscore</a></p>')
@@ -218,6 +242,9 @@ def analizar(liga, cfg, juegos, eventos):
     ganador = [m for e in mios if e["series_ticker"] == pref + "GAME" for m in e.get("markets", [])]
     ahora, filas, usados = datetime.now(timezone.utc), [], set()
     ganador.sort(key=lambda m: m.get("event_ticker", ""))
+    por_codigo = {}
+    for e in mios:
+        por_codigo.setdefault((e.get("event_ticker", "").split("-") + [None])[1], []).append(e)
     for j in juegos:
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
             continue
@@ -241,10 +268,7 @@ def analizar(liga, cfg, juegos, eventos):
         if not codigo:
             continue
         usados.add(codigo)
-        for e in mios:
-            partes = e.get("event_ticker", "").split("-")
-            if len(partes) < 2 or partes[1] != codigo:
-                continue
+        for e in por_codigo.get(codigo, []):
             for k in e.get("markets", []):
                 bid = float(k.get("yes_bid_dollars") or 0)
                 ask = float(k.get("yes_ask_dollars") or 0)
@@ -293,14 +317,20 @@ def estimar(sufijo, k, j, nombres, modelos):
         return mayor(float(linea), puntos_eq, [(t + d) / 2 for d, t in zip(sm, st)] if equipo == j["local"] else [(t - d) / 2 for d, t in zip(sm, st)]), etiqueta
     return None, sufijo
 
-def tarjeta(f):
-    hora = f["fecha"].astimezone(ZoneInfo("America/Chicago")).strftime("%d/%m %H:%M (Fargo)")
+def hora_de(fecha):
+    return fecha.astimezone(ZoneInfo("America/Chicago")).strftime("%d/%m %H:%M (Fargo)")
+
+def detalle_precio(f):
     extra = f"precio {f['precio']:.0%} · sin modelo"
     if f["modelo"]:
         aviso = " ⚠️ muy distinto a Kalshi: revisa lesiones" if abs(f["equipos"] - f["mid"]) > .10 else ""
         aviso += f" · calidad: {f.get('estado', 'en prueba')}"
         extra = f"app {final(f):.0%} · equipos {f['equipos']:.0%} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
+    return extra
+
+def tarjeta(f):
+    hora, extra = hora_de(f["fecha"]), detalle_precio(f)
     return (f"<li><b>{final(f):.0%}</b> {html.escape(f['pick'])}<small>{''.join(map(logo, f['partido'].split(' @ ')))}<br>{f['liga']} · {f['tipo']} · {hora}<br>"
             f"{html.escape(f['partido'])}<br>{extra}</small></li>")
 
@@ -332,12 +362,27 @@ GUION = """<script>
 const secs=[...document.querySelectorAll('section')], bts=[...document.querySelectorAll('button')], q=document.getElementById('q');
 function ver(id){secs.forEach(x=>x.hidden=x.id!==id);bts.forEach(b=>b.classList.toggle('on',b.dataset.s===id))}
 const limpio=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-function buscar(){const t=limpio(q.value.trim());
+const fichas=[...document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details')].map(d=>[d,limpio(d.querySelector('summary').textContent)]);
+function buscar(){const t=limpio(q.value.trim()), pocas=fichas.filter(x=>x[1].includes(t)).length<=12;
  if(t){ver('equipos');['nfl','nba','mlb','estudio'].forEach(i=>document.getElementById(i).hidden=false);document.getElementById('fut').hidden=false} else ver('estudio');
- document.querySelectorAll('#estudio>details,#nfl>details,#nba>details,#mlb>details,#equipos>details,#fut>details').forEach(d=>{const hay=limpio(d.querySelector('summary').textContent).includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay})}
+ fichas.forEach(([d,texto])=>{const hay=texto.includes(t);d.hidden=!!t&&!hay;d.open=!!t&&hay&&pocas})}
 bts.forEach(b=>b.onclick=()=>{q.value='';buscar();ver(b.dataset.s)}); q.oninput=buscar; ver(location.hash.slice(1)||'estudio');
 bts.forEach(b=>b.addEventListener('click',()=>location.hash=b.dataset.s));
 const carga=Date.now(), recargar=()=>{if(!q.value&&!document.querySelector('details[open]')&&Date.now()-carga>600000)location.replace(location.pathname+'?t='+Date.now()+location.hash)};
+// el contenido de cada partido o equipo se descarga solo al abrirlo
+const piezas={}, traer=n=>piezas[n]??=fetch(`partidos/${n}.json?v=__VERSION__`).then(r=>{if(!r.ok)throw new Error(r.status);return r.json()}).catch(e=>{delete piezas[n];throw e});
+async function abrir(d){const caja=d.querySelector(':scope>div');
+ if(!caja||d.dataset.listo)return; d.dataset.listo='1';
+ try{const p=await traer(d.dataset.pieza);
+  if(d.dataset.clave!==undefined){caja.innerHTML=p[d.dataset.clave];return}
+  caja.innerHTML=p.html+'<ul></ul><button class="mas"></button>';
+  const ul=caja.querySelector(':scope>ul'), mas=caja.lastElementChild; let n=0;
+  const seguir=()=>{const hasta=n?n+200:40;
+   ul.insertAdjacentHTML('beforeend',p.filas.slice(n,hasta).map(([x,pick,tipo,extra])=>`<li><b>${x}</b> ${pick}<small>${p.logos}<br>${p.liga} · ${tipo} · ${p.pie}<br>${extra}</small></li>`).join(''));
+   n=Math.min(hasta,p.filas.length); mas.hidden=n>=p.filas.length; mas.textContent=`Ver más mercados (quedan ${p.filas.length-n})`};
+  mas.onclick=seguir; seguir();
+ }catch(e){delete d.dataset.listo;caja.innerHTML='<p>No se pudo cargar. Cierra y vuelve a abrir, o actualiza la página.</p>'}}
+document.addEventListener('toggle',e=>{if(e.target.open&&e.target.dataset.pieza)abrir(e.target)},true);
 setInterval(recargar,60000); document.addEventListener('visibilitychange',()=>{if(!document.hidden)recargar()});
 </script>"""
 
@@ -387,20 +432,46 @@ def recordar(nuevo, ruta="docs/previo.json", horas=12):
 def en_vivo(filas):
     """Script de la pestaña En vivo, con el porcentaje previo de cada partido."""
     previo = {}
-    for partido in {f["partido"] for f in filas}:
-        texto = ganador([f for f in filas if f["partido"] == partido])
+    grupos = {}
+    for f in filas:
+        grupos.setdefault(f["partido"], []).append(f)
+    for partido, lst in grupos.items():
+        texto = ganador(lst)
         if texto:
             previo[partido] = html.unescape(re.sub("<[^>]+>", "", texto)).split(": ", 1)[-1]
     previo = recordar(previo)
     ligas = [(k, base.LIGAS[k]["ruta"]) for k in CFG] + [("Fútbol", "soccer/" + c) for c in futbol.LIGAS]
     return vivo.guion(ligas, previo)
 
+PIEZAS, VERSION = "docs/partidos", str(int(time.time()))
+ESCRITAS = set()
+
+def pieza(clave, datos):
+    """Guarda aparte un contenido que la página solo descarga al abrirlo. Devuelve su nombre."""
+    nombre = hashlib.md5(clave.encode()).hexdigest()[:12]
+    red.guardar_json(f"{PIEZAS}/{nombre}.json", datos)
+    ESCRITAS.add(nombre)
+    return nombre
+
+def limpiar_piezas():   # quita los partidos que ya no salen en la página
+    for ruta in glob.glob(f"{PIEZAS}/*.json"):
+        if os.path.basename(ruta)[:-5] not in ESCRITAS:
+            os.remove(ruta)
+
 def partidos(filas, liga):
-    salida = ""
-    for partido in sorted({(f["liga"], f["fecha"], f["partido"]) for f in filas if f["liga"] == liga}, key=lambda k: k[1:]):
-        lst = sorted((f for f in filas if (f["liga"], f["fecha"], f["partido"]) == partido), key=lambda f: -final(f))
-        salida += (f"<details><summary>{''.join(map(logo, partido[2].split(' @ ')))} {html.escape(partido[2])} ({len(lst)})</summary>"
-                   f"{ganador(lst)}{INFO.get(partido, '')}<ul>{''.join(map(tarjeta, lst))}</ul></details>")
+    salida, grupos = "", {}
+    for f in filas:
+        if f["liga"] == liga:
+            grupos.setdefault((f["liga"], f["fecha"], f["partido"]), []).append(f)
+    for partido in sorted(grupos, key=lambda k: k[1:]):
+        lst = sorted(grupos[partido], key=lambda f: -final(f))
+        logos = "".join(map(logo, partido[2].split(" @ ")))
+        nombre = pieza("|".join(map(str, partido)), dict(
+            html=ganador(lst) + INFO.get(partido, ""), logos=logos,
+            pie=f"{hora_de(partido[1])}<br>{html.escape(partido[2])}", liga=partido[0],
+            filas=[[f"{final(f):.0%}", html.escape(f["pick"]), f["tipo"], detalle_precio(f)] for f in lst]))
+        salida += (f'<details data-pieza="{nombre}"><summary>{logos} {html.escape(partido[2])} ({len(lst)})</summary>'
+                   '<div><p>Cargando…</p></div></details>')
     return salida
 
 def pagina(filas, errores):
@@ -432,7 +503,7 @@ def pagina(filas, errores):
             '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button><button data-s="nfl">NFL</button><button data-s="nba">NBA</button><button data-s="mlb">MLB</button><button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
             '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
             f'<section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
-            f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION}{en_vivo(filas)}</html>')
+            f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION.replace("__VERSION__", VERSION)}{en_vivo(filas)}</html>')
 
 APRENDIDO = {}
 
@@ -616,19 +687,29 @@ def papel(ops, filas, jugados, ruta="docs/papel.json"):
             f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.{resumen_clv(h)}</small></li></ul>")
 
 def main():
+    inicio = time.time()
     filas, errores, jugados, ops, calidad = [], [], [], [], []
     por_liga = {}
+    cargar_plantillas()
+    # todo lo que no depende de otra cosa se descarga a la vez
+    grupo = ThreadPoolExecutor(12)
+    t_eventos, t_futbol = grupo.submit(eventos_kalshi), grupo.submit(futbol.descargar, errores)
+    t_juegos = {liga: grupo.submit(descargar, liga) for liga in CFG}
+    t_lesiones = {liga: grupo.submit(lesionados, base.LIGAS[liga]["ruta"]) for liga in CFG}
     try:
-        eventos = eventos_kalshi()
+        eventos = t_eventos.result()
     except requests.RequestException as e:
         print("Kalshi no respondió; se conserva la página anterior:", e)
         return
+    # después de los precios, para no repartir con ellos el cupo de Kalshi
+    t_liquidados = {liga: grupo.submit(estudio.eventos_liquidados, liga) for liga in CFG}
+    grupo.shutdown(wait=False)
     for liga, cfg in CFG.items():
         try:
-            juegos = descargar(base.LIGAS[liga]["ruta"])
+            juegos = t_juegos[liga].result()
             filas += analizar(liga, cfg, juegos, eventos)
             try:
-                lesiones = lesionados(base.LIGAS[liga]["ruta"])
+                lesiones = t_lesiones[liga].result()
             except Exception:
                 lesiones = {}; errores.append(f"{liga}: sin lista de lesionados")
             if lesiones:
@@ -644,7 +725,7 @@ def main():
         except Exception as e:
             errores.append(f"{liga}: error {e}")
     try:
-        f_filas, f_juegos, f_calidad = futbol.analizar(eventos, errores, INFO, LOGOS)
+        f_filas, f_juegos, f_calidad = futbol.analizar(eventos, t_futbol.result(), INFO, LOGOS)
         filas += f_filas
         jugados += f_juegos
         calidad.append(f_calidad)
@@ -658,7 +739,7 @@ def main():
     fuentes.agregar(dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), INFO, errores)
     equipos.previos(dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), INFO)
     INFO["equipos"] = equipos.fichas(dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), ops, plantilla,
-                                     {k: v["ruta"] for k, v in base.LIGAS.items()}, logo)
+                                     {k: v["ruta"] for k, v in base.LIGAS.items()}, logo, pieza)
     try:   # después de fuentes y equipos, para que la conclusión quede arriba de cada partido
         INFO["estudio"] = analista.analizar(filas, dict(por_liga, **{"Fútbol": locals().get("f_juegos", [])}), INFO, logo)
     except Exception as e:
@@ -667,7 +748,7 @@ def main():
     INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Estimaciones del modelo, sin demostrar con dinero. Úsalas primero en simulación.</p>"
                      f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
     INFO["calidad"] = INFO.get("control", "") + papel(ops, filas, jugados, "docs/papel.json") + "".join(calidad)
-    datos, avisos = estudio.actualizar(por_liga)
+    datos, avisos = estudio.actualizar(por_liga, t_liquidados)
     errores += avisos
     validas, tabla = estudio.analizar(datos)
     hist = [f for f in filas if f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]
@@ -681,12 +762,14 @@ def main():
     mejor = max(ops, key=lambda o: o["edge"], default=None)
     INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
                        if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")
+    guardar_plantillas()
     os.makedirs("docs", exist_ok=True)
     with open("docs/icono.png", "wb") as fh:
         fh.write(base64.b64decode(ICONO))
     with open("docs/index.html", "w", encoding="utf-8") as fh:
         fh.write(pagina(filas, errores))
-    print(len(filas), "predicciones", errores)
+    limpiar_piezas()
+    print(len(filas), "predicciones", errores, f"en {time.time() - inicio:.0f} s")
 
 if __name__ == "__main__":
     main()

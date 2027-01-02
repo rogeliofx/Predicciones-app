@@ -1,24 +1,19 @@
 """Estudia mercados de ganador ya liquidados en Kalshi: precio antes del partido contra resultado."""
-import json, math, os, time
-from datetime import timedelta
+import json, math, os
+from datetime import date, timedelta
 import requests
 import predictor_deportivo as base
+import red
 
 API = "https://api.elections.kalshi.com/trade-api/v2"
 RUTA = "docs/estudio.json"
+REVISADO = "docs/cache/archivo_kalshi.json"   # último día en que se repasó el archivo antiguo de cada liga
 
 def pedir(path, **params):
-    for intento in range(5):
-        r = requests.get(API + path, params=params, timeout=30)
-        if r.status_code != 429:
-            break
-        time.sleep(2 ** intento)
-    r.raise_for_status()
-    time.sleep(.1)
-    return r.json()
+    return red.pedir(API + path, params)
 
-def liquidados(serie):
-    for path, extra in (("/markets", {"status": "settled"}), ("/historical/markets", {})):
+def liquidados(serie, archivo):
+    for path, extra in (("/markets", {"status": "settled"}), ("/historical/markets", {}))[:2 if archivo else 1]:
         cursor = ""
         while True:
             d = pedir(path, series_ticker=serie, limit=1000, cursor=cursor, **extra)
@@ -46,19 +41,25 @@ def precio_previo(serie, ticker, inicio):
         raise RuntimeError("sin precio: se reintentará")
     return None
 
-def actualizar(juegos_por_liga, maximo=500):
+def eventos_liquidados(liga):
+    """(mercados liquidados por evento, si se leyó el archivo antiguo). El archivo solo hace falta una vez al día."""
+    archivo = red.leer_json(REVISADO, {}).get(liga) != str(date.today())
+    eventos = {}
+    for m in liquidados(f"KX{liga}GAME", archivo):
+        eventos.setdefault(m["event_ticker"], {})[m["ticker"]] = m
+    return eventos, archivo
+
+def actualizar(juegos_por_liga, liquidados_por_liga, maximo=500):
     try:
         with open(RUTA, encoding="utf-8") as fh:
             datos = json.load(fh)
     except FileNotFoundError:
         datos = {}
-    errores = []
+    errores, revisado = [], red.leer_json(REVISADO, {})
     for liga, juegos in juegos_por_liga.items():
-        serie, nuevos = f"KX{liga}GAME", 0
+        serie, pendientes = f"KX{liga}GAME", {}
         try:
-            eventos = {}
-            for m in liquidados(serie):
-                eventos.setdefault(m["event_ticker"], {})[m["ticker"]] = m
+            eventos, archivo = liquidados_por_liga[liga].result()
             por_dia = {}
             for j in juegos:
                 if j["fin"]:
@@ -69,16 +70,27 @@ def actualizar(juegos_por_liga, maximo=500):
                                for e in (j["local"], j["visita"])):
                         continue
                     for t, m in mercados.items():
-                        if t in datos or m.get("result") not in ("yes", "no") or nuevos >= maximo:
+                        if t in datos or m.get("result") not in ("yes", "no") or t in pendientes:
                             continue
-                        datos[t] = [liga, j["fecha"].isoformat(), precio_previo(serie, t, j["fecha"]), int(m["result"] == "yes")]
-                        nuevos += 1
+                        pendientes[t] = (j["fecha"], int(m["result"] == "yes"))
                     break
+            lote = list(pendientes.items())[:maximo]
+            fallo = None
+            for (t, (fecha, gano)), (precio, error) in zip(lote, red.en_paralelo(lambda x: precio_previo(serie, x[0], x[1][0]), lote)):
+                if error:
+                    fallo = error
+                else:
+                    datos[t] = [liga, fecha.isoformat(), precio, gano]
+            if fallo:
+                raise fallo
+            if archivo and len(lote) == len(pendientes):   # no queda nada antiguo por estudiar
+                revisado[liga] = str(date.today())
         except Exception as e:
             errores.append(f"{liga}: historial de Kalshi incompleto ({type(e).__name__})")
     os.makedirs("docs", exist_ok=True)
     with open(RUTA, "w", encoding="utf-8") as fh:
         json.dump(datos, fh)
+    red.guardar_json(REVISADO, revisado)
     return datos, errores
 
 def medir(filas):

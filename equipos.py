@@ -1,6 +1,7 @@
 """Ficha de cada equipo con partido próximo: fuerza, historial, plantilla y resultados con sus predicciones."""
 import html, json
 from datetime import datetime, timedelta, timezone
+import red
 
 def fuerza(juegos):
     """Margen medio de los últimos 20 partidos, corregido por la calidad del rival."""
@@ -25,9 +26,10 @@ def leer(ruta):
     except FileNotFoundError:
         return []
 
-def fichas(grupos, ops, plantilla, rutas, logo):
+def fichas(grupos, ops, plantilla, rutas, logo, pieza):
     favoritos, simuladas = leer("docs/historial.json"), leer("docs/papel.json")
-    ahora, salida, e = datetime.now(timezone.utc), [], html.escape
+    ahora, e = datetime.now(timezone.utc), html.escape
+    cuerpos, resumenes = {}, []
     for deporte, juegos in grupos.items():
         rating = fuerza(juegos)
         orden = sorted(rating, key=rating.get, reverse=True)
@@ -36,6 +38,9 @@ def fichas(grupos, ops, plantilla, rutas, logo):
             if j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3):
                 for eq in (j["local"], j["visita"]):
                     proximos.setdefault(eq, j)
+        ruta_de = lambda j: rutas.get(deporte) or f"soccer/{j.get('torneo')}"
+        faltan = {(ruta_de(j), j.get("equipos", {}).get(eq, (None,))[0]) for eq, j in proximos.items()}
+        red.en_paralelo(lambda x: plantilla(*x), [x for x in faltan if x[1]])
         for eq, prox in sorted(proximos.items()):
             lineas = []
             for j in juegos:
@@ -61,11 +66,15 @@ def fichas(grupos, ops, plantilla, rutas, logo):
             if sim:
                 ventaja += f"<br>Simuladas: {len(sim)}, resultado ${sum(sim):+.0f}"
             ident = prox.get("equipos", {}).get(eq, (None,))[0]
-            ruta = rutas.get(deporte) or f"soccer/{prox.get('torneo')}"
-            lista = plantilla(ruta, ident) if ident else "<br>sin datos"
-            salida.append(f"<details><summary>{logo(eq)} {e(eq)} · {deporte}</summary><p><strong>Fuerza</strong><br>{nivel}<br>Racha: {racha(juegos, eq)}</p>"
+            lista = plantilla(ruta_de(prox), ident) if ident else "<br>sin datos"
+            clave = str(len(cuerpos))
+            resumenes.append((clave, f"{logo(eq)} {e(eq)} · {deporte}"))
+            cuerpos[clave] = (f"<p><strong>Fuerza</strong><br>{nivel}<br>Racha: {racha(juegos, eq)}</p>"
                           f"<p><strong>Ventaja</strong><br>{ventaja}</p><details><summary>Partidos ({len(lineas[-40:])})</summary>"
-                          f"<p>{''.join(reversed(lineas[-40:]))}</p></details><details><summary>Plantilla</summary><p>{lista}</p></details></details>")
+                          f"<p>{''.join(reversed(lineas[-40:]))}</p></details><details><summary>Plantilla</summary><p>{lista}</p></details>")
+    nombre = pieza("equipos", cuerpos)   # un solo archivo con todas las fichas
+    salida = [f'<details data-pieza="{nombre}" data-clave="{k}"><summary>{t}</summary><div><p>Cargando…</p></div></details>'
+              for k, t in resumenes]
     return "<p>La fuerza compara dentro de cada deporte; en fútbol, entre ligas es aproximada.</p>" + "".join(salida)
 
 def resultado(j, equipo):

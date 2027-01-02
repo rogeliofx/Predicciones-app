@@ -1,6 +1,7 @@
 """Aprende de partidos pasados cuánto pesan temporada, forma, duelos directos y descanso."""
 import math
 from datetime import datetime, timedelta, timezone
+import numpy as np
 
 def rasgos(juegos, cfg):
     """Para cada partido, datos conocidos ANTES de jugarse."""
@@ -57,16 +58,13 @@ def ajustar(datos, n):
     w = [0.0] * n
     if n > 1:
         w[1] = 1.0
+    w = np.array(w)
+    X, y = np.array([x[:n] for x, _ in datos], float), np.array([y for _, y in datos], float)
+    freno = np.array([0.0 if i < 2 else 5.0 for i in range(n)])
     for _ in range(300):
-        grad = [0.0] * n
-        for x, y in datos:
-            error = sigmoide(sum(w[i] * x[i] for i in range(n))) - y
-            for i in range(n):
-                grad[i] += error * x[i]
-        for i in range(n):
-            freno = 0 if i < 2 else 5 * w[i]
-            w[i] -= 1.5 * (grad[i] + freno) / len(datos)
-    return w
+        error = 1 / (1 + np.exp(-np.clip(X @ w, -30, 30))) - y
+        w -= 1.5 * (X.T @ error + freno * w) / len(datos)
+    return w.tolist()
 
 def entrenar(liga, juegos, cfg):
     filas = rasgos(juegos, cfg)

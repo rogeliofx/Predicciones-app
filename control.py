@@ -1,7 +1,7 @@
 """Control de calidad: guarda cada predicción y la compara con el resultado real de Kalshi."""
 import html, json, os
 from datetime import datetime, timedelta, timezone
-import requests
+import red
 
 RUTA = "docs/control.json"
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
@@ -24,9 +24,7 @@ def liquidar(h, errores):
     abiertos = [t for t, x in h.items() if x["r"] is None and not x.get("nulo") and x["f"] < limite][:1000]
     try:
         for i in range(0, len(abiertos), 100):
-            r = requests.get(API, params={"tickers": ",".join(abiertos[i:i + 100]), "limit": 200}, timeout=30)
-            r.raise_for_status()
-            for m in r.json().get("markets", []):
+            for m in red.pedir(API, {"tickers": ",".join(abiertos[i:i + 100]), "limit": 200}).get("markets", []):
                 if m.get("ticker") not in h:
                     continue
                 if m.get("result") in ("yes", "no"):
