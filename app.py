@@ -14,7 +14,6 @@ import aprende
 import control
 import vivo
 import analista
-import oficina
 import fuentes
 
 # segmento -> (primer período, último); None = partido completo
@@ -431,8 +430,8 @@ def pagina(filas, errores):
             f'<h1><img src="icono.png" alt="">Pro Edge <span>AI</span></h1><p>Actualizado {hoy}. El número grande es la conclusión de la app: datos de los equipos combinados con Kalshi (sin modelo, solo Kalshi). No hay garantías.</p>'
             f'<p><strong>{html.escape(INFO.get("resumen", ""))}</strong></p><p>{html.escape(" | ".join(errores))}</p><nav><input id="q" type="search" placeholder="Buscar equipo…">'
             '<button data-s="estudio">🧠 Conclusión</button><button data-s="vivo">🔴 En vivo</button><button data-s="nfl">NFL</button><button data-s="nba">NBA</button><button data-s="mlb">MLB</button><button data-s="valor">Valor</button><button data-s="kalshi">Kalshi real</button><button data-s="poly">Vs Polymarket</button><button data-s="prob">Más probables</button><button data-s="gana">Mayor ganancia</button>'
-            '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button><button data-s="oficina">🏢 Oficina</button></nav>'
-            f'<section id="oficina">{INFO.get("oficina", "")}</section><section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
+            '<button data-s="combo">Combos</button><button data-s="equipos">Equipos</button><button data-s="fut">Fútbol</button><button data-s="hist">Aciertos</button><button data-s="calidad">Calidad</button></nav>'
+            f'<section id="estudio">{INFO.get("estudio", "")}</section><section id="prob">{prob}</section><section id="gana">{gana}</section>'
             f'<section id="poly">{INFO.get("poly", "")}</section><section id="equipos">{INFO.get("equipos", "")}</section><section id="fut"><p>El mercado más probable no siempre es el que paga mejor. Estimaciones del modelo.</p>{INFO.get("fut", "") or "<p>Sin partidos con datos suficientes.</p>"}<h2>Mercados con porcentaje compuesto</h2>{partidos(filas, "Fútbol")}</section><section id="kalshi">{INFO.get("kalshi", "")}</section><section id="valor">{INFO.get("valor", "")}</section><section id="calidad">{INFO.get("calidad", "")}</section><section id="hist">{INFO.get("historial", "")}</section><section id="combo">{combo}</section>{ligas}{vivo.SECCION}<footer><img src="icono.png" alt="">Pro Edge AI</footer>{GUION}{en_vivo(filas)}</html>')
 
 APRENDIDO = {}
@@ -617,7 +616,6 @@ def papel(ops, filas, jugados, ruta="docs/papel.json"):
             f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.{resumen_clv(h)}</small></li></ul>")
 
 def main():
-    inicio = time.time()
     filas, errores, jugados, ops, calidad = [], [], [], [], []
     por_liga = {}
     try:
@@ -683,7 +681,6 @@ def main():
     mejor = max(ops, key=lambda o: o["edge"], default=None)
     INFO["resumen"] = (f"Ventaja estimada hoy: {len(ops)} oportunidades. Mayor: {mejor['equipo']} +{mejor['edge'] * 100:.1f} puntos (ver Valor)."
                        if mejor else "Ventaja estadística hoy: ninguna detectada (NO BET).")
-    INFO["oficina"] = oficina.seccion(filas, errores, time.time() - inicio)
     os.makedirs("docs", exist_ok=True)
     with open("docs/icono.png", "wb") as fh:
         fh.write(base64.b64decode(ICONO))
