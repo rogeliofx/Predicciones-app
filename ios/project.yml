@@ -1,0 +1,48 @@
+# Proyecto de Xcode: se crea con «xcodegen» (ver .github/workflows/ios.yml), así no hace falta un Mac propio.
+name: ProEdge
+options:
+  bundleIdPrefix: com.proedgeai
+  deploymentTarget: {iOS: "18.0"}
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  ProEdge:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.proedgeai.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        DEVELOPMENT_LANGUAGE: es
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Pro Edge AI
+        CFBundleDevelopmentRegion: es
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Vacías = la app enseña datos inventados y lo avisa. Se rellenan cuando haya proveedor de datos y páginas legales.
+        DatosURL: ""
+        PrivacidadURL: ""
+  Pruebas:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Pruebas]
+    dependencies: [{target: ProEdge}]
+    settings:
+      base: {GENERATE_INFOPLIST_FILE: YES}
+schemes:
+  ProEdge:
+    build: {targets: {ProEdge: all, Pruebas: [test]}}
+    run: {storeKitConfiguration: Pruebas/Suscripcion.storekit}
+    test: {targets: [Pruebas]}

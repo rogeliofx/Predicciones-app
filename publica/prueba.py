@@ -1,41 +1,28 @@
 """Pruebas de la versión pública, sin red:  python -m unittest publica.prueba"""
-import json, os, random, re, tempfile, unittest
-from datetime import datetime, timedelta, timezone
-from unittest import mock
-from publica import generar, modelo, proveedor
-
-def inventar(liga, n=900):
-    """Liga inventada en la que el equipo 0 es el mejor y el último el peor."""
-    azar, ahora, eqs = random.Random(1), datetime.now(timezone.utc), [f"Equipo {c}" for c in "ABCDEFGHIJ"]
-    base = {"NFL": 23, "NBA": 112, "MLB": 5, "Fútbol": 1.5}[liga]
-    salida = []
-    for i in range(n + 10):
-        h, a = azar.sample(range(10), 2)
-        puntos = lambda yo, otro: max(0, round(azar.gauss(base * (1 + .05 * (otro - yo)), base ** .5)))
-        x, y = puntos(h, a), puntos(a, h)
-        pre = i >= n
-        if x == y and liga != "Fútbol":
-            x += 1
-        salida.append(dict(fecha=(ahora + timedelta(hours=12 * (i - n) + 1)).isoformat(), torneo=liga, local=eqs[h], visita=eqs[a],
-                           neutral=False, fin=not pre, pre=pre, marc={"home": [0 if pre else x, []], "away": [0 if pre else y, []]}))
-    return salida
+import json, os, tempfile, unittest
+from publica import ejemplo, generar, modelo, proveedor
+from publica.ejemplo import inventar
 
 class Publica(unittest.TestCase):
     def test_pagina_con_otro_proveedor(self):
         """La página sale entera con un proveedor distinto, sin dinero y con porcentajes que suman 100%."""
         with tempfile.TemporaryDirectory() as d:
-            for liga in proveedor.LIGAS:
-                with open(f"{d}/{liga.lower()}.json", "w", encoding="utf-8") as fh:
-                    json.dump({"partidos": inventar(liga), "lesiones": {}}, fh)
+            ejemplo.escribir(d)
             salida = f"{d}/index.html"
-            with mock.patch.dict(os.environ, PUBLICA_PROVEEDOR="archivo", PUBLICA_CARPETA=d), mock.patch.object(generar, "SALIDA", salida):
-                generar.main()
+            with open(f"{d}/datos.json", encoding="utf-8") as fh:
+                datos = json.load(fh)
             with open(salida, encoding="utf-8") as fh:
                 texto = fh.read()
         self.assertGreaterEqual(texto.count('class="partido"'), 20)
         for pestana in ("conclusion", "vivo", "nfl", "nba", "mlb", "futbol", "top", "combos", "equipos", "aciertos", "calidad"):
             self.assertIn(f'<section id="{pestana}"', texto)
         self.assertNotRegex(texto.replace("http-equiv", ""), r"https?://")   # no pide nada a otros sitios
+        self.assertEqual(len(datos["partidos"]), texto.count('class="partido"') - 12)   # 12 salen también en "Más probables"
+        self.assertEqual(len(datos["vivos"]), 2)
+        equipos = {x["nombre"] for x in datos["equipos"]}
+        for x in datos["partidos"]:
+            self.assertTrue({x["local"], x["visita"]} <= equipos)
+            self.assertAlmostEqual(sum(r["probabilidad"] for r in x["resultados"]), 1, places=3)
         for liga in proveedor.LIGAS:
             js = proveedor.ordenar(inventar(liga))
             probs = (modelo.tres_resultados(js) if liga == "Fútbol" else modelo.dos_resultados(liga, js))[0]
@@ -63,7 +50,7 @@ class Publica(unittest.TestCase):
     def test_codigo_sin_mercados(self):
         """El código público no usa los módulos ni los archivos que llevan precios."""
         carpeta = os.path.dirname(os.path.abspath(generar.__file__))
-        for nombre in ("generar.py", "modelo.py", "pestanas.py", "proveedor.py"):
+        for nombre in ("generar.py", "datos.py", "modelo.py", "pestanas.py", "proveedor.py"):
             with open(os.path.join(carpeta, nombre), encoding="utf-8") as fh:
                 codigo = fh.read()
             self.assertNotRegex(codigo, r"import (app|poly|control|estudio|combos\w*|vivo|predictor_deportivo)\b|docs/\w+\.json", nombre)

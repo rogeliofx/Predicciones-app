@@ -9,11 +9,11 @@ from datetime import datetime, timedelta, timezone
 import analista
 import equipos
 import futbol
-from publica import modelo, pestanas, proveedor
+from publica import datos, modelo, pestanas, proveedor
 from publica.pestanas import UNIDAD, bajas, cuando, promedio
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-SALIDA = os.path.join(AQUI, "salida", "index.html")
+SALIDA = os.path.join(AQUI, "salida", "index.html")   # al lado se escribe datos.json, para la app de iPhone y iPad
 DIAS = 3
 e = html.escape
 
@@ -22,6 +22,7 @@ PROHIBIDO = re.compile(r"\b(kalshi|polymarket|precios?|cuotas?|apuestas?|apostar
                        r"ganancias?|rentab\w+|comisi[oó]n(es)?|invertir|inversi[oó]n|roi|(?-i:traders?|trading))\b|[$¢€]\s?\d|\d\s?[$¢€]", re.I)
 
 def revisar(pagina):
+    """Devuelve la página, o el archivo de datos de la app, si no habla de dinero."""
     texto = html.unescape(re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", pagina, flags=re.S | re.I))
     malo = PROHIBIDO.search(texto) or re.search("kalshi|polymarket", pagina, re.I)
     if malo:
@@ -80,7 +81,8 @@ def preparar(liga, juegos, lesiones, ahora):
             cuerpo += f"<h4>Lesiones (no cuentan en el porcentaje)</h4><p>{faltan}</p>"
         mejor = orden[0]
         titulo = "Empate" if nombres[mejor] == "Empate" else "Gana " + nombres[mejor]
-        salida.append(dict(p=p[mejor], fecha=j["fecha"], liga=liga, juego=j, titulo=titulo, equipo=eq, favor=favor, contra=contra,
+        salida.append(dict(p=p[mejor], fecha=j["fecha"], liga=liga, juego=j, titulo=titulo, equipo=eq, duelos=duelos,
+                           resultados=[(nombres[i], p[i]) for i in orden], goles=goles.get(id(j)), marcador=marcas.get(id(j)), favor=favor, contra=contra,
                            grado=grado(p[mejor], liga), lesiones=faltan, html=(
             f'<details class="partido" data-p="{p[mejor]:.4f}" data-t="{j["fecha"].isoformat()}"><summary>'
             f'<b class="num">{p[mejor]:.0%}</b><span class="quien">{e(titulo)}'
@@ -117,7 +119,7 @@ def pagina(partidos, vivos, pruebas, equipos_html, errores, privada):
 
 def main():
     fuente, ahora = proveedor.elegido(), datetime.now(timezone.utc)
-    partidos, vivos, pruebas, equipos_html, errores = [], [], {}, "", []
+    partidos, vivos, pruebas, equipos_html, fichas, errores = [], [], {}, "", [], []
     for liga in proveedor.LIGAS:
         try:
             juegos = fuente.partidos(liga)
@@ -138,6 +140,7 @@ def main():
         except Exception:
             plantilla = {}
             errores.append(f"{liga}: sin plantillas")
+        fichas += datos.fichas(liga, juegos, nuevos, lesiones, plantilla)
         equipos_html += pestanas.fichas(liga, juegos, nuevos, lesiones, plantilla)
         print(f"{liga}: {len(nuevos)} partidos próximos, {len(ahora_mismo)} en juego")
     if not pruebas:
@@ -146,6 +149,8 @@ def main():
     os.makedirs(os.path.dirname(SALIDA), exist_ok=True)
     with open(SALIDA, "w", encoding="utf-8") as fh:
         fh.write(texto)
+    with open(os.path.join(os.path.dirname(SALIDA), "datos.json"), "w", encoding="utf-8") as fh:
+        fh.write(revisar(datos.exportar(partidos, vivos, pruebas, fichas, ahora)))
     print(f"Escrita {SALIDA} ({len(texto) // 1024} KB)")
 
 if __name__ == "__main__":

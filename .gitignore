@@ -1,3 +1,5 @@
 publica/cache/
 publica/salida/
 __pycache__/
+ios/ProEdge.xcodeproj/
+ios/App/Info.plist

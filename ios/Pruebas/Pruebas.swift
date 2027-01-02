@@ -1,0 +1,61 @@
+import StoreKitTest
+import XCTest
+@testable import ProEdge
+
+@MainActor
+final class Pruebas: XCTestCase {
+    private func ejemplo() throws -> Datos {
+        try Datos.leer(Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "ejemplo", withExtension: "json"))))
+    }
+
+    /// El archivo que escribe publica/datos.py se puede leer entero.
+    func testLeeLosDatos() throws {
+        let d = try ejemplo()
+        XCTAssertFalse(d.partidos.isEmpty)
+        XCTAssertEqual(Set(d.calidad.map(\.liga)), Set(ligas))
+        for p in d.partidos { XCTAssertEqual(p.resultados.reduce(0) { $0 + $1.probabilidad }, 1, accuracy: 0.001) }
+    }
+
+    func testEjemploSeMueveAHoy() throws {
+        let ahora = Date(), d = try ejemplo().movido(a: ahora)
+        XCTAssertTrue(d.partidos.allSatisfy { $0.fecha > ahora })
+        XCTAssertTrue(d.vivos.allSatisfy { $0.fecha < ahora })
+    }
+
+    func testVariosALaVez() throws {
+        let d = try ejemplo()
+        for (_, grupos) in Juntos.delDia(d.partidos) {
+            for g in grupos {
+                XCTAssertLessThanOrEqual(g.count, 3)
+                XCTAssertEqual(Juntos.probabilidad(g), g.map(\.probabilidad).reduce(1, *), accuracy: 1e-9)
+            }
+        }
+    }
+
+    func testAvisosSoloDeFavoritos() throws {
+        let d = try ejemplo(), p = d.partidos[0]
+        let antes = p.fecha.addingTimeInterval(-7200)
+        let v = Avisos.elegidos(d.partidos, favoritos: [p.local], ahora: antes)
+        XCTAssertTrue(v.contains(p))
+        XCTAssertTrue(v.allSatisfy { $0.local == p.local || $0.visita == p.local })
+        XCTAssertFalse(Avisos.elegidos(d.partidos, favoritos: [p.local], ahora: p.fecha).contains(p))
+    }
+
+    /// Comprar activa la suscripción y, al caducar, se cierra. Usa la tienda de pruebas de Xcode, sin dinero.
+    func testSuscripcion() async throws {
+        let tienda = try SKTestSession(configurationFileNamed: "Suscripcion")
+        tienda.resetToDefaultState()
+        tienda.clearTransactions()
+        tienda.disableDialogs = true
+        let s = Suscripcion()
+        await s.preparar()
+        XCTAssertNotNil(s.oferta)
+        XCTAssertFalse(s.esPro)
+        try await tienda.buyProduct(identifier: Suscripcion.producto)
+        await s.comprobar()
+        XCTAssertTrue(s.esPro)
+        try tienda.expireSubscription(productIdentifier: Suscripcion.producto)
+        await s.comprobar()
+        XCTAssertFalse(s.esPro)
+    }
+}
