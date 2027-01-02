@@ -1,11 +1,11 @@
 """Pruebas rápidas y sin internet de los cálculos que más daño hacen si fallan. Ejecutar: python -m unittest discover pruebas"""
-import glob, json, math, os, py_compile, sys, unittest
+import glob, json, math, os, py_compile, sys, tempfile, unittest
 from datetime import datetime, timedelta, timezone
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.chdir(RAIZ)
 sys.path.insert(0, RAIZ)
-import app, combos_dia, control, experto, futbol, poly, simulador
+import analista, app, combos_dia, control, experto, futbol, poly, simulador
 
 class Calculos(unittest.TestCase):
     def test_todo_el_codigo_compila(self):
@@ -270,6 +270,26 @@ class Calculos(unittest.TestCase):
         c = dict(libre=100.0, abiertas=[x], cerradas=[])
         simulador.cerrar(c, datetime(2027, 1, 2, 12, tzinfo=timezone.utc), lambda *a: {"markets": [dict(ticker="A", result="scalar", settlement_value_dollars="0.5000")]})
         self.assertEqual((c["libre"], x["resultado"]), (105, -.2))
+
+    def test_valor_usa_la_misma_regla_que_conclusion(self):
+        f = lambda quien, estudio, precio, final=.55, **mas: dict(tipo="GAME", pick=f"Ganador → SÍ: {quien}", partido="Visita @ Casa", liga="NBA", equipos=estudio,
+                                                       precio=precio, mid=precio - .01, comb=final, fecha=datetime(2027, 1, 3, tzinfo=timezone.utc), **mas)
+        filas = [f("Casa", .60, .50), f("Casa", .60, .50, .51), f("Visita", .42, .41), f("Casa", .80, .50), f("Casa", .60, .50, estado="no pasa"), f("Casa", None, .50)]
+        ops = app.oportunidades(filas)
+        self.assertEqual([(o["equipo"], o["ia"]) for o in ops], [("Casa", .55)])
+        self.assertEqual(ops[0]["decision"], analista.veredicto(filas[0])[0])
+
+    def test_empate_de_futbol_pierde_y_el_de_nfl_paga_la_mitad(self):
+        fecha = datetime(2027, 1, 2, tzinfo=timezone.utc)
+        juego = lambda visita, goles, **mas: dict(local="Casa", visita=visita, fecha=fecha, fin=True, marc={"home": (goles, []), "away": (goles, [])}, **mas)
+        op = lambda visita: dict(equipo="Casa", costo=.4, ia=.5, partido=f"{visita} @ Casa", fecha=fecha)
+        with tempfile.TemporaryDirectory() as d:
+            ruta = os.path.join(d, "papel.json")
+            app.papel([op("A"), op("B"), op("C")], [], [juego("A", 1, futbol=True), juego("B", 0, futbol=True), juego("C", 13)], ruta)
+            with open(ruta, encoding="utf-8") as fh:
+                g = [x["ganancia"] for x in json.load(fh).values()]
+        self.assertEqual(g[:2], [-100, -100])
+        self.assertAlmostEqual(g[2], 25)
 
 if __name__ == "__main__":
     unittest.main()
