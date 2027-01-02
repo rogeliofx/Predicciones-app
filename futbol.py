@@ -1,5 +1,5 @@
 """Fútbol europeo: resultados de ESPN, modelo de goles (Poisson) y mercados de Kalshi."""
-import html, json, math, os, unicodedata
+import html, json, math, os, re, unicodedata
 from datetime import date, datetime, timedelta, timezone
 import aprende
 import red
@@ -21,6 +21,20 @@ def coincide(kalshi, espn):
     k, e = ALIAS.get(limpio(kalshi), limpio(kalshi)), limpio(espn).split()
     return bool(k) and all(any(w.startswith(p) for w in e) for p in k.split())
 
+def cuotas(c):
+    """Casa de apuestas que publica ESPN, sin su margen: [gana local, empate, gana visita, línea de goles, más de esa línea]."""
+    from experto import americana
+    for o in c.get("odds") or []:
+        try:
+            p = [americana(o["moneyline"][k]["close"]["odds"]) for k in ("home", "draw", "away")]
+            mas, menos = (americana(o["total"][k]["close"]["odds"]) for k in ("over", "under"))
+            linea, suma = float(o["overUnder"]), sum(p)
+            if linea % 1 == .5 and 1 <= suma < 1.25:
+                return [x / suma for x in p] + [linea, mas / (mas + menos)]
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+    return None
+
 def leer(liga, mes):
     salida = {}
     for ev in red.pedir(ESPN.format(liga), {"dates": mes, "limit": 500}).get("events", []):
@@ -37,7 +51,7 @@ def leer(liga, mes):
                             goles(L["home"]), goles(L["away"]), st.get("completed", False), st.get("state") == "pre",
                             L["home"]["team"].get("logo", ""), L["away"]["team"].get("logo", ""), liga,
                             L["home"]["team"].get("id"), L["away"]["team"].get("id"), corners(L["home"]), corners(L["away"]),
-                            c.get("venue", {}).get("address", {}).get("city")]
+                            c.get("venue", {}).get("address", {}).get("city"), cuotas(c) if st.get("state") == "pre" else None]
     return salida
 
 def descargar(errores):
@@ -65,7 +79,7 @@ def descargar(errores):
     with open(RUTA, "w", encoding="utf-8") as fh:
         json.dump(cache, fh)
     js = [dict(fecha=datetime.fromisoformat(x[0].replace("Z", "+00:00")), local=x[1], visita=x[2], fin=x[5], pre=x[6],
-               marc={"home": (x[3], []), "away": (x[4], [])}, logos=(x[7], x[8]), torneo=x[9], futbol=True, ciudad=x[14] if len(x) > 14 else None, corners=(x[12], x[13]),
+               marc={"home": (x[3], []), "away": (x[4], [])}, logos=(x[7], x[8]), torneo=x[9], futbol=True, ciudad=x[14] if len(x) > 14 else None, corners=(x[12], x[13]), cuotas=x[15] if len(x) > 15 else None,
                equipos={x[1]: (x[10], x[7]), x[2]: (x[11], x[8])})
           for x in cache["juegos"].values()]
     return sorted(js, key=lambda j: j["fecha"])
@@ -103,12 +117,55 @@ def modelo(juegos):
             n[eq] = n.get(eq, 0) + 1
     return goles, n, prueba, muestras
 
+def goles_totales(juegos, goles):
+    """Goles esperados para «Total de goles» y «Ambos anotan»: corrige los de modelo() hacia la media de cada torneo.
+    Ajustado con partidos anteriores y medido en los 3.208 más recientes. El ganador no mejora con esto: no se usa ahí."""
+    liga, gen = {}, [1.5, 1.2]
+    for j in juegos:
+        if j["fin"]:
+            m = liga.setdefault(j["torneo"], list(gen))
+            for i, lado in enumerate(("home", "away")):
+                g = j["marc"][lado][0]
+                m[i] += .01 * (g - m[i])
+                gen[i] += .002 * (g - gen[i])
+    def corregidos(j):
+        (x, y), (mh, ma) = (tuple(map(math.log, v)) for v in (goles(j), liga.get(j["torneo"], gen)))
+        return (math.exp(.0173 + .6432 * x - .2606 * y + .4169 * mh), math.exp(.1772 + .5885 * y - .3121 * x + .2506 * ma))
+    return corregidos
+
+def goles_casas(c):
+    """Goles esperados de cada equipo que explican las cuotas de la casa (quién gana y total de goles)."""
+    def buscar(f, meta, a, b):   # f crece
+        for _ in range(25):
+            m = (a + b) / 2
+            a, b = (m, b) if f(m) < meta else (a, m)
+        return (a + b) / 2
+    total = buscar(lambda t: 1 - sum(math.exp(-t) * t ** i / math.factorial(i) for i in range(int(c[3]) + 1)), c[4], .3, 8)
+    def ventaja(d):
+        m = poisson((total + d) / 2, (total - d) / 2)
+        return sum(p if i > k else -p if i < k else 0 for (i, k), p in m.items())
+    d = buscar(ventaja, c[0] - c[2], .1 - total, total - .1)
+    return (total + d) / 2, (total - d) / 2
+
+def lado_de(sub, h, a):
+    """L, E o V según a quién nombra el mercado: «Everton wins 1st Half», «Tie», «Arsenal wins by more than 1.5 goals»."""
+    nombre = re.split(r" wins?\b| (?:1st|2nd) half", sub, flags=re.I)[0]
+    return "E" if nombre.lower() in ("tie", "draw") else "L" if coincide(nombre, h) else "V" if coincide(nombre, a) else None
+
+PRIMERA = .445   # parte de los goles que cae en la primera mitad (6.345 partidos de 2026)
+# Kalshi, casas y estudio propio, medido con precios de Kalshi de 644 partidos: fuera del ganador, lo propio no añade nada a las casas
+PESOS, PESOS_GOLES = (.45, .45, .10), (.50, .50, 0)
+
+def tramos(lh, la):
+    """Probabilidad de cada marcador en el partido y en cada mitad."""
+    return {t: poisson(lh * w, la * w) for t, w in (("", 1), ("1H", PRIMERA), ("2H", 1 - PRIMERA))}
+
 def esquinas(juegos, h, a):
     """Córners esperados según los últimos 20 partidos con dato de cada equipo."""
     def media(eq):
         v = []
         for j in juegos:
-            if j["fin"] and eq in (j["local"], j["visita"]) and None not in j["corners"]:
+            if j["fin"] and eq in (j["local"], j["visita"]) and None not in j["corners"] and sum(j["corners"]):   # 0-0 = ESPN no tiene el dato
                 i = 0 if eq == j["local"] else 1
                 v.append((j["corners"][i], j["corners"][1 - i]))
         v = v[-20:]
@@ -121,7 +178,7 @@ def prob_corners(cor, linea, tipo_linea):
     minimo = math.ceil(linea) if tipo_linea == "greater_or_equal" else math.floor(linea) + 1
     return 1 - sum(math.exp(-cor) * cor ** i / math.factorial(i) for i in range(minimo))
 
-def resumen(j, juegos, goles, n, aprendido=None):
+def resumen(j, juegos, goles, n, aprendido=None, totales=None):
     """Probabilidades del modelo para un partido, con el mercado más probable."""
     h, a = j["local"], j["visita"]
     if n.get(h, 0) < 10 or n.get(a, 0) < 10:
@@ -131,11 +188,17 @@ def resumen(j, juegos, goles, n, aprendido=None):
     res = {f"Gana {h}": prob(m, lambda i, x: i > x), "Empate": prob(m, lambda i, x: i == x), f"Gana {a}": prob(m, lambda i, x: x > i)}
     if aprendido:
         res = dict(zip(res, aprendido))
+    lh, la = (totales or goles)(j)
+    c, origen = j.get("cuotas"), "Solo datos de equipos (sin Kalshi)"
+    if c:   # las casas aciertan más que el cálculo propio (6.346 partidos)
+        res = {k: .8 * x + .2 * p for (k, p), x in zip(res.items(), c)}
+        (lh, la), origen = goles_casas(c), "Datos de equipos y casas de apuestas (sin Kalshi)"
+    m = poisson(lh, la)
     over, btts = prob(m, lambda i, x: i + x > 2.5), prob(m, lambda i, x: i > 0 and x > 0)
     opciones = dict(res)
     opciones["Más de 2.5 goles" if over >= .5 else "Menos de 2.5 goles"] = max(over, 1 - over)
     opciones["Ambos anotan: " + ("sí" if btts >= .5 else "no")] = max(btts, 1 - btts)
-    texto = "<em>Solo datos de equipos (sin Kalshi):</em><br>" + "<br>".join(f"{html.escape(k)}: {v:.0%}" for k, v in res.items())
+    texto = f"<em>{origen}:</em><br>" + "<br>".join(f"{html.escape(k)}: {v:.0%}" for k, v in res.items())
     texto += f"<br>Goles esperados {lh + la:.1f} · más de 2.5: {over:.0%} · ambos anotan: {btts:.0%}"
     cor = esquinas(juegos, h, a)
     if cor:
@@ -158,6 +221,7 @@ def resumen(j, juegos, goles, n, aprendido=None):
 
 def analizar(eventos, juegos, INFO, LOGOS):
     goles, n, prueba, muestras = modelo(juegos)
+    totales = goles_totales(juegos, goles)
     proximos = {}
     for j in juegos:
         if j["pre"] and n.get(j["local"], 0) >= 10 and n.get(j["visita"], 0) >= 10:
@@ -177,7 +241,7 @@ def analizar(eventos, juegos, INFO, LOGOS):
         if not (j["pre"] and ahora < j["fecha"] < ahora + timedelta(days=3)):
             continue
         h, a = j["local"], j["visita"]
-        tarjeta = resumen(j, juegos, goles, n, aprendido.get(id(j)))
+        tarjeta = resumen(j, juegos, goles, n, aprendido.get(id(j)), totales)
         if tarjeta:
             LOGOS[h], LOGOS[a] = j["logos"]
             INFO["fut"] = INFO.get("fut", "") + tarjeta
@@ -189,44 +253,61 @@ def analizar(eventos, juegos, INFO, LOGOS):
                 break
         if not codigo:
             continue
-        lh, la = goles(j)
-        m = poisson(lh, la)
+        m = poisson(*goles(j))
+        lh, la = totales(j)
         fiable = n.get(h, 0) >= 10 and n.get(a, 0) >= 10
         LOGOS[h], LOGOS[a] = j["logos"]
         cor = esquinas(juegos, h, a)
+        c = j.get("cuotas")
+        casas = goles_casas(c) if c else None
+        propios, de_casas = tramos(lh, la), tramos(*casas) if casas else {}
         for e in por_codigo.get(codigo, []):
             serie = e.get("series_ticker", "")
             for k in e.get("markets", []):
                 bid, ask = float(k.get("yes_bid_dollars") or 0), float(k.get("yes_ask_dollars") or 0)
                 if not 0 < ask < 1 or ask - bid > .1:
                     continue
-                sub, linea, p, tipo = k.get("yes_sub_title", ""), k.get("floor_strike"), None, serie
+                sub, linea, p, pc, tipo = k.get("yes_sub_title", ""), k.get("floor_strike"), None, None, serie
                 pick = f"{k.get('title') or e.get('title', '')} → SÍ: {sub}"
-                if "1H" in serie or "2H" in serie:
-                    pass   # mercados de un solo tiempo: sin modelo
-                elif serie.endswith("GAME"):
-                    if sub.lower() in ("tie", "draw"):
-                        p, tipo = prob(m, lambda i, x: i == x), "Empate"
-                    elif coincide(sub, h) or coincide(sub, a):
-                        local = coincide(sub, h)
-                        p, tipo = prob(m, lambda i, x: i > x if local else x > i), "Partido · GAME"
-                        pick = f"Gana {h if local else a} → SÍ: {h if local else a}"
-                elif serie.endswith("TOTAL") and "1H" not in serie and "TEAM" not in serie and linea is not None:
-                    p, tipo = prob(m, lambda i, x: i + x > float(linea)), "Total de goles"
-                elif serie.endswith("TCORNERS"):
+                tiempo = "1H" if "1H" in serie else "2H" if "2H" in serie else ""
+                nombre = {"": "", "1H": "1ª mitad · ", "2H": "2ª mitad · "}[tiempo]
+                lado = lado_de(sub, h, a)
+                cond, usa = None, False
+                if serie.endswith("TCORNERS"):
                     tipo = "Córners de un equipo"   # sin modelo: cor suma los córners de los dos equipos
-                elif serie.endswith("CORNERS") and linea is not None and cor:
-                    p, tipo = prob_corners(cor, float(linea), k.get("strike_type")), "Córners"
+                elif serie.endswith("CORNERS"):
+                    if linea is not None and cor and not tiempo:
+                        p, tipo = prob_corners(cor, float(linea), k.get("strike_type")), "Córners"
+                elif serie.endswith(("GAME", "1H", "2H")) and lado:
+                    cond = {"E": lambda i, x: i == x, "L": lambda i, x: i > x, "V": lambda i, x: x > i}[lado]
+                    tipo = nombre + ("Empate" if lado == "E" else "GAME" if tiempo else "Partido · GAME")
+                    if not tiempo:
+                        if lado != "E":
+                            pick = f"Gana {h if lado == 'L' else a} → SÍ: {h if lado == 'L' else a}"
+                        orden = "LEV".index(lado)
+                        p = prob(m, cond)
+                        if id(j) in aprendido:
+                            p, usa = aprendido[id(j)][orden], True
+                        pc, cond = c[orden] if c else None, None
+                elif serie.endswith("TOTAL") and "TEAM" not in serie and linea is not None:
+                    cond, tipo = lambda i, x: i + x > float(linea), nombre + "Total de goles"
                 elif serie.endswith("BTTS"):
-                    p, tipo = prob(m, lambda i, x: i > 0 and x > 0), "Ambos anotan"
+                    cond, tipo = lambda i, x: i > 0 and x > 0, nombre + "Ambos anotan"
+                elif serie.endswith("SPREAD") and lado in ("L", "V") and linea is not None:
+                    cond, tipo = (lambda i, x: i - x > float(linea)) if lado == "L" else (lambda i, x: x - i > float(linea)), nombre + "Margen"
+                if cond:
+                    p, pc = prob(propios[tiempo], cond), prob(de_casas[tiempo], cond) if de_casas else None
+                if not fiable:
+                    p = pc   # equipo con poco historial: solo sirven las casas
                 mid = (bid + ask) / 2
-                usa = False
-                if id(j) in aprendido and tipo in ("Partido · GAME", "Empate"):
-                    q = aprendido[id(j)]
-                    p, usa = q[1] if tipo == "Empate" else q[0] if coincide(sub, h) else q[2], True
-                filas.append(dict(liga="Fútbol", fecha=j["fecha"], partido=partido, tipo=tipo, pick=pick,
-                                  p=p if fiable and p is not None else mid, mid=mid, precio=ask, v=None,
-                                  modelo=fiable and p is not None, ticker=k.get("ticker"), aprendido=usa))
+                propio = p
+                if pc is not None and not serie.endswith("GAME"):
+                    p = pc   # en goles, mitades y margen las casas aciertan más que el cálculo propio
+                fila = dict(liga="Fútbol", fecha=j["fecha"], partido=partido, tipo=tipo, pick=pick, p=mid if p is None else p,
+                            mid=mid, precio=ask, v=None, modelo=p is not None, ticker=k.get("ticker"), aprendido=usa)
+                if pc is not None:
+                    fila.update(experto=True, datos=propio, casas=pc, ia=None, pesos=PESOS if serie.endswith("GAME") else PESOS_GOLES)
+                filas.append(fila)
         INFO[("Fútbol", j["fecha"], partido)] = (f"<p>{html.escape(j['torneo'])} · goles esperados {html.escape(h)} {lh:.2f} – "
                                                 f"{la:.2f} {html.escape(a)}"
                                                 + (f" · córners esperados {cor:.1f}" if cor else "") + "</p>" + "".join(

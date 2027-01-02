@@ -43,7 +43,7 @@ EXPERTO = " · con bajas y casas"   # el ganador con el análisis nuevo se mide 
 def apartado(t, x):
     """Predicciones de fútbol guardadas con un cálculo erróneo: se conservan, pero no cuentan para la nota ni el peso."""
     serie = t.split("-")[0]
-    if x["l"] != "Fútbol":
+    if x["l"] != "Fútbol" or "p" in x:   # con p: método nuevo, calculado por mitades
         return False
     if serie.endswith("TCORNERS") or "1H" in serie or "2H" in serie:
         return True   # un solo equipo o un solo tiempo calculados como partido completo
@@ -111,7 +111,7 @@ def aplicar(filas, errores, final):
     filas_html = "".join(
         f"<li><strong>{html.escape(l)} · {html.escape(t)}: {x['estado']}</strong><small>{x['n']} mercados de {x['partidos']} partidos · "
         f"error (menor es mejor): app {x['app']:.4f} · Kalshi {x['kalshi']:.4f} · solo equipos {x['equipos']:.4f}<br>"
-        f"{'Kalshi 40%, casas de apuestas 40% y estudio propio 20%; sin casas, Kalshi 80%' if t.endswith(EXPERTO) else 'Peso de Kalshi usado: ' + format(x['peso'], '.0%')}</small></li>" for (l, t), x in sorted(info.items()))
+        f"{'Mezcla fija de Kalshi, casas de apuestas y estudio propio' if t.endswith(EXPERTO) else 'Peso de Kalshi usado: ' + format(x['peso'], '.0%')}</small></li>" for (l, t), x in sorted(info.items()))
     apartadas = sum(apartado(t, x) for t, x in h.items())
     pendientes = sum(x["r"] is None and not x.get("nulo") and not apartado(t, x) for t, x in h.items())
     return (f"<h2>Control de calidad por mercado</h2><p>{pendientes} predicciones esperando resultado. "

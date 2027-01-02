@@ -76,7 +76,8 @@ def puntos(j, lado, n):
     total, per = j["marc"][lado]
     if n is None:
         return total
-    return sum(per[n[0]:n[1]]) if len(per) >= n[1] else None
+    # en Kalshi la segunda mitad incluye la prórroga; el cuarto periodo, no (comprobado con 114 partidos de NBA)
+    return sum(per[n[0]:None if n == (2, 4) else n[1]]) if len(per) >= n[1] else None
 
 def modelo(juegos, n, cfg):
     """Ataque/defensa de cada equipo y error típico del margen y del total."""
@@ -243,8 +244,21 @@ def contexto(liga, juegos, lesiones):
                      f'<a href="https://www.foxsports.com/{liga.lower()}">Ver en Fox Sports</a> · <a href="https://www.flashscore.com/">Ver en Flashscore</a></p>')
         INFO[(liga, j["fecha"], f"{j['visita']} @ {j['local']}")] = "".join(texto)
 
+MODELOS = {}
+
+def que_mide(sufijo, k, j, nombres):
+    """(tramo, tipo, ¿es del local?, línea) de un mercado, o None si no es de ganador, margen o puntos."""
+    m = re.fullmatch(r"(1Q|2Q|3Q|4Q|1H|2H|F5)?(GAME|WINNER|SPREAD|TOTAL|TEAMTOTAL)?", sufijo)
+    if not m:
+        return None
+    tipo, linea = (m.group(2) or "GAME").replace("WINNER", "GAME"), k.get("floor_strike")
+    equipo = next((eq for eq, n in nombres.items() if n.lower() in k.get("yes_sub_title", "").lower()), None)
+    if (tipo != "TOTAL" and not equipo) or (tipo != "GAME" and linea is None):
+        return None
+    return m.group(1) or "", tipo, None if tipo == "TOTAL" else equipo == j["local"], float(linea or 0)
+
 def analizar(liga, cfg, juegos, eventos):
-    modelos = {s: modelo(juegos, n, cfg) for s, n in cfg["SEG"].items()}
+    modelos = MODELOS[liga] = {s: modelo(juegos, n, cfg) for s, n in cfg["SEG"].items()}
     pref = "KX" + cfg["serie"]
     mios = [e for e in eventos if e.get("series_ticker", "").startswith(pref)]
     ganador = [m for e in mios if e["series_ticker"] == pref + "GAME" for m in e.get("markets", [])]
@@ -283,12 +297,13 @@ def analizar(liga, cfg, juegos, eventos):
                 if k.get("status") not in (None, "active", "open") or not 0 < ask < 1 or ask - bid > .10:
                     continue
                 p, tipo = estimar(e["series_ticker"][len(pref):], k, j, nombres, modelos)
+                mide = que_mide(e["series_ticker"][len(pref):], k, j, nombres)
                 mercado = (bid + ask) / 2
                 v = None if p is None else p - ask - .07 * ask * (1 - ask)
                 pick = f"{k.get('title') or e.get('title', '')} → SÍ: {k.get('yes_sub_title', '')}"
                 filas.append(dict(liga=liga, fecha=j["fecha"], partido=f"{j['visita']} @ {j['local']}",
                                   tipo=tipo, pick=pick, p=mercado if p is None else p,
-                                  precio=ask, v=v, modelo=p is not None, mid=mercado, ticker=k.get("ticker")))
+                                  precio=ask, v=v, modelo=p is not None, mid=mercado, ticker=k.get("ticker"), mide=mide))
                 # el lado NO del mismo mercado
                 no = 1 - bid
                 if 0 < no < 1:
@@ -718,10 +733,13 @@ def main():
             por_liga[liga] = juegos
             probs, nota = aprende.entrenar(liga, juegos, base.LIGAS[liga])
             APRENDIDO.update(probs)
-            if liga in experto.LIGAS:
+            if liga not in experto.LIGAS:
+                experto.solo_casas(liga, probs)
+            else:
                 try:   # si falla, queda el método anterior
                     APRENDIDO.update(experto.analizar(liga, base.LIGAS[liga]["ruta"], juegos, BAJAS.get(base.LIGAS[liga]["ruta"], {}), t_ia.result(),
                         lambda e, nombre, ruta=base.LIGAS[liga]["ruta"]: bool(nombre) and html.escape(nombre) in plantilla(ruta, e)))
+                    experto.mercados(liga, juegos, filas, MODELOS[liga])
                 except Exception as e:
                     errores.append(f"{liga}: sin bajas ni casas de apuestas en el porcentaje ({type(e).__name__})")
             o, c = valor_y_calibracion(liga, juegos, filas)
