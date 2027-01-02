@@ -9,6 +9,7 @@ quién juega y 0,210 sin saberlo; en vivo, con el parte médico, debería quedar
 import math, re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from statistics import NormalDist
 import red
 
 RESUMEN = "https://site.api.espn.com/apis/site/v2/sports/{}/summary"
@@ -17,12 +18,14 @@ CAJAS = "docs/cache/cajas/{}-{}.json"   # estadísticas de jugadores de cada par
 # lo escribe la tarea diaria de IA; va en otra rama para no mezclarse con los datos de cada hora
 IA = "https://raw.githubusercontent.com/rogeliofx/predicciones-app/claude/project-thread-p0cknn/ia/analisis.json"
 IA_HORAS, IA_TOPE, IA_CAMBIO = 30, .12, .06   # cuánto dura un análisis de IA y cuánto puede mover el número del analista
-# Kalshi, casas y analista. En 4.238 partidos esta mezcla acierta igual que Kalshi solo; con más peso propio, empeora.
-PESOS, PESOS_SIN_CASAS = (.40, .40, .20), (.80, 0, .20)
+# Kalshi, casas y analista para el ganador. En 4.238 partidos de NBA, NFL y MLB, cuanto más peso propio, peor: con 10% iguala a Kalshi.
+PESOS, PESOS_SIN_CASAS = (.45, .45, .10), (.90, 0, .10)
+# hándicap, totales, mitades y cuartos (las casas ya están dentro del número propio): con precios de Kalshi de 302 y 91 partidos
+PESOS_LINEAS = {"NBA": (.80, 0, .20), "NFL": (.90, 0, .10)}
 AUSENCIA = {"out": 1, "injured reserve": 1, "suspension": 1, "doubtful": .9, "questionable": .5, "day-to-day": .5}
 COMENTARIO = (("probable", .15), ("should play", .15), ("expected to play", .15), ("doubtful", .9))   # matiza a los que están en duda
 LIGAS = ("NBA", "NFL")
-CASAS, PRONOSTICO_ESPN, ANALISIS = {}, {}, {}
+CASAS, LINEAS, PRONOSTICO_ESPN, ANALISIS = {}, {}, {}, {}
 
 recorte = lambda x, m: max(-m, min(m, x))
 sigmoide = lambda z: 1 / (1 + math.exp(-recorte(z, 30)))
@@ -128,6 +131,12 @@ def guardar_cuotas(clave, d):
             CASAS[clave] = (a / (a + b), (o.get("provider") or {}).get("name", "casa"))
             break
         except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            continue
+    for o in d.get("pickcenter") or []:   # margen del local y total de puntos que esperan las casas
+        try:
+            LINEAS[clave] = (-float(o["spread"]), float(o["overUnder"]))
+            break
+        except (KeyError, TypeError, ValueError):
             continue
     try:
         PRONOSTICO_ESPN[clave] = float(d["predictor"]["homeTeam"]["gameProjection"]) / 100
@@ -378,8 +387,85 @@ def analizar(liga, ruta, juegos, bajas, ia, en_plantilla=lambda equipo, nombre: 
                                factores={g: p - probabilidad(liga, x, ks) for g, ks in m.GRUPOS.items()})
     return probs
 
+def solo_casas(liga, probs):
+    """Ligas sin analista (MLB): el método anterior, ahora mezclado también con las casas."""
+    for clave, p in probs.items():
+        if clave in CASAS:
+            visita, local = clave[2].split(" @ ")
+            ANALISIS[clave] = dict(local=local, visita=visita, datos=p, p=p, notas={}, ia=None, casas=CASAS[clave], espn=PRONOSTICO_ESPN.get(clave), factores={})
+
+# ---------- hándicap, totales, puntos por equipo, mitades y cuartos ----------
+
+# Margen y total de cada tramo según los del partido entero: margen = a + b·margen, total = c + d·total.
+TRAMOS = {"NBA": {"": (0, 1, 0, 1), "1Q": (-.017, .329, 5.569, .227), "2Q": (-.481, .271, 10.884, .202), "3Q": (.032, .28, 4.087, .236),
+                  "4Q": (-.029, .17, 6.691, .211), "1H": (-.498, .599, 16.453, .429), "2H": (.015, .455, 9.674, .456)},
+          "NFL": {"": (0, 1, 0, 1), "1Q": (.324, .25, -1.697, .237), "2Q": (.41, .392, 2.897, .246), "3Q": (-.545, .309, -1.535, .243),
+                  "4Q": (-.016, .162, 2.199, .245), "1H": (.734, .642, 1.2, .483), "2H": (-.511, .481, 1.003, .488)}}
+# empates de cada tramo (ahí pierden los dos lados), medidos en los mismos partidos
+EMPATES = {"NBA": {"1Q": .049, "2Q": .046, "3Q": .05, "4Q": .051, "1H": .035, "2H": .033},
+           "NFL": {"1Q": .223, "2Q": .126, "3Q": .196, "4Q": .162, "1H": .07, "2H": .087}}
+DESVIO, SUAVE, PROPIO = {"NBA": 14.5, "NFL": 12.5}, {"NBA": 2, "NFL": 1}, .15   # peso propio en el centro del partido
+
+def cruce(escalera):
+    """Línea en la que el precio de Kalshi pasa por el 50%."""
+    v = sorted(escalera)
+    return next((x + (p - .5) / (p - q) * (y - x) for (x, p), (y, q) in zip(v, v[1:]) if p >= .5 > q), None)
+
+def supera(linea, centro, errores, suave):
+    """Probabilidad de pasar la línea con los errores reales del pasado, suavizados."""
+    return sum(1 / (1 + math.exp(recorte(1.702 * (linea - centro - e) / suave, 50))) for e in errores) / len(errores)
+
+def mercados(liga, juegos, filas, modelos):
+    """Recalcula el porcentaje propio de los demás mercados: parte del margen y del total que esperan Kalshi, las casas y el analista."""
+    grupos = defaultdict(list)
+    for f in filas:
+        if f["liga"] == liga and f.get("mide") and "→ SÍ:" in f["pick"]:
+            grupos[(f["liga"], f["fecha"], f["partido"])].append(f)
+    del_no = {f["ticker"]: f for f in filas if f["liga"] == liga and f.get("mide") and "→ NO:" in f["pick"]}
+    errores = {}
+    for tramo, m in modelos.items():
+        if m:   # errores de margen y total, sin su sesgo
+            errores[tramo] = [[e - sum(v) / len(v) for e in v] for v in m[1]]
+    partidos = {(liga, j["fecha"], f"{j['visita']} @ {j['local']}"): j for j in juegos}
+    for clave, lista in grupos.items():
+        a, j = ANALISIS.get(clave), partidos.get(clave)
+        if not a or not j or not modelos.get(""):
+            continue
+        enteros = [f for f in lista if f["mide"][0] == ""]
+        margen_k = cruce([(f["mide"][3], f["mid"]) if f["mide"][2] else (-f["mide"][3], 1 - f["mid"]) for f in enteros if f["mide"][1] == "SPREAD"])
+        total_k = cruce([(f["mide"][3], f["mid"]) for f in enteros if f["mide"][1] == "TOTAL"])
+        margen_c, total_c = LINEAS.get(clave, (None, None))
+        def centro(propio, *otros):
+            otros = [x for x in otros if x is not None]
+            return PROPIO * propio + (1 - PROPIO) * sum(otros) / len(otros) if otros else propio
+        margen = centro(DESVIO[liga] * NormalDist().inv_cdf(a["p"]), margen_k, margen_c)
+        total = centro(sum(modelos[""][0](j)), total_k, total_c)
+        a["margen"], a["total"] = round(margen, 1), round(total, 1)
+        for f in lista:
+            tramo, tipo, local, linea = f["mide"]
+            if tramo not in errores or (tramo, tipo) == ("", "GAME"):
+                continue
+            b = TRAMOS[liga][tramo]
+            m, t, (em, et) = b[0] + b[1] * margen, b[2] + b[3] * total, errores[tramo]
+            s, suave = 1 if local else -1, SUAVE[liga]
+            if tipo == "TOTAL":
+                p = supera(linea, t, et, suave)
+            elif tipo == "TEAMTOTAL":
+                p = supera(linea, (t + s * m) / 2, [(y + s * x) / 2 for x, y in zip(em, et)], suave / 2 + .5)
+            elif tipo == "GAME":
+                gana, pierde = (supera(.5, g * m, [g * x for x in em], suave) for g in (s, -s))
+                p = gana / (gana + pierde) * (1 - EMPATES[liga][tramo])
+            else:
+                p = supera(linea, s * m, [s * x for x in em], suave)
+            for g, q in ((f, p), (del_no.get(f["ticker"]), 1 - p)):
+                if g:
+                    g["p"], g["v"], g["lineas"] = q, q - g["precio"] - .07 * g["precio"] * (1 - g["precio"]), True
+
 def mezclar(f):
     """Pone en la fila las cuotas de las casas y los pesos del analista experto, si el partido los tiene."""
+    if f.get("lineas"):
+        f.update(experto=True, datos=f["equipos"], casas=None, ia=None, pesos=PESOS_LINEAS[f["liga"]])
+        return
     a = ANALISIS.get((f["liga"], f["fecha"], f["partido"]))
     if not a or f["tipo"] not in ("Partido · GAME", "GAME") or f.get("equipos") is None:
         return
@@ -403,7 +489,7 @@ def publicar(filas):
     partidos = {}
     for f in filas:
         a = ANALISIS.get((f["liga"], f["fecha"], f["partido"]))
-        if a and f.get("experto") and "→ SÍ:" in f["pick"]:
+        if a and f.get("experto") and not f.get("lineas") and "→ SÍ:" in f["pick"]:
             x = partidos.setdefault(f"{f['liga']}|{f['fecha'].isoformat()}|{f['partido']}", dict(
                 p_local_datos=round(a["datos"], 3), casas_local=a["casas"] and round(a["casas"][0], 3), espn_local=a["espn"],
                 factores={k: round(v, 3) for k, v in a["factores"].items()}, notas=a["notas"]))

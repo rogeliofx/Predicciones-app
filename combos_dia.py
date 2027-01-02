@@ -43,7 +43,7 @@ def candidatas(filas, final, permitidos):
     salida = []
     for f in filas:
         if (f["modelo"] and f.get("ticker") and "→ SÍ:" in f["pick"]
-                and (f["liga"] == "Fútbol" or f["tipo"] == "GAME" or f["tipo"].startswith("Partido · "))
+                and (f["liga"] == "Fútbol" and not f["tipo"].startswith(("1ª", "2ª")) or f["tipo"] == "GAME" or f["tipo"].startswith("Partido · "))
                 and .2 <= f["precio"] <= .92 and 2 * (f["precio"] - f["mid"]) <= DIFERENCIA + 1e-9
                 and f.get("estado") != "no pasa" and abs(f["equipos"] - f["mid"]) <= .08
                 and (permitidos is None or f["ticker"].rsplit("-", 1)[0] in permitidos)):
