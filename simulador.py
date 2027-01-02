@@ -2,7 +2,7 @@
 
 Principal (principal.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
 Medición (medicion.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
-Combos (combos.json): combos de 2 o 3 partidos que, si aciertan, ganan cerca del doble de lo arriesgado. Su precio es una estimación.
+Combos (combos.json): combos de 2 o 3 partidos muy probables que, si aciertan, cobran cerca del doble de lo puesto. Su precio es una estimación.
 No aparecen en la app: las lee la oficina del proyecto."""
 import itertools, math
 from datetime import datetime, timedelta, timezone
@@ -16,7 +16,7 @@ PARTE = {"ventaja": .03, "prueba": .015}   # parte del capital en cada compra
 POR_PARTIDO, HORAS = 3, 36            # compras por partido y antelación máxima
 MINIMA, MAXIMA = .2, .5               # parte del capital en cada compra de la cuenta principal
 PEOR = -.005                          # la principal compra si cuesta, como mucho, medio punto más de lo que ve la app
-GANANCIA = 1.8, 2.3                   # lo que gana un combo por cada dólar arriesgado: se busca el doble
+COBRO, PROBABLE = (1.9, 2.25), .7     # lo que cobra un combo por cada dólar puesto (se busca el doble) y lo mínimo que la app da a cada partido
 
 def comision(sitio, n, precio, tasa):
     c = (.07 if sitio == "Kalshi" else tasa) * n * precio * (1 - precio)
@@ -117,7 +117,7 @@ def comprar_fuerte(c, filas, final, ahora, pedir=red.pedir):
         veces[f["liga"], f["tipo"]] = veces.get((f["liga"], f["tipo"]), 0) + 1
 
 def comprar_combos(c, filas, final, ahora, permitidos=None):
-    """Combos de 2 o 3 partidos distintos que ganen cerca del doble de lo arriesgado, el mejor según la app. Cada uno usa el 20% del capital."""
+    """Combos de 2 o 3 partidos distintos, todos muy probables, que cobren cerca del doble de lo puesto; primero el mejor según la app. Cada uno usa el 20% del capital."""
     usados = {(p["g"], p["f"]) for x in c["abiertas"] for p in x["piernas"]}
     repetidos = {x["ticker"] for x in c["abiertas"] + c["cerradas"]}
     pronto = [f for f in filas if ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(hours=HORAS)]
@@ -126,17 +126,17 @@ def comprar_combos(c, filas, final, ahora, permitidos=None):
         por_partido.setdefault((p["g"], p["f"]), []).append(p)
     valor_de = lambda p: p["app"] / p["precio"]
     # la mejor de cada partido en tres niveles de precio, para poder llegar al doble con 2 o con 3 partidos
-    lista = [p for v in por_partido.values() for a, b in ((.2, .5), (.5, .65), (.65, .93))
-             for p in sorted((p for p in v if a <= p["precio"] < b), key=valor_de, reverse=True)[:1]]
+    lista = [p for v in por_partido.values() for a, b in ((.65, .75), (.75, .83), (.83, .93))
+             for p in sorted((p for p in v if p["app"] >= PROBABLE and a <= p["precio"] < b), key=valor_de, reverse=True)[:1]]
     lista = sorted(lista, key=valor_de, reverse=True)[:60]
     posibles = []
     for n in (2, 3):
         for k in itertools.combinations(lista, n):
-            if len({(p["g"], p["f"]) for p in k}) < n or not .22 <= math.prod(p["precio"] for p in k) <= .42:
+            if len({(p["g"], p["f"]) for p in k}) < n or not .4 <= math.prod(p["precio"] for p in k) <= .6:
                 continue
             m = combos_dia.medir(k)
             sitio, cobro = combos_dia.cobros(k, m)[0]
-            if GANANCIA[0] <= cobro / 100 - 1 <= GANANCIA[1]:
+            if COBRO[0] <= cobro / 100 <= COBRO[1]:
                 posibles.append((m["app"] * cobro - 100, sitio, 100 / cobro, m, k))
     posibles.sort(key=lambda o: -o[0])
     for media, sitio, costo, m, k in posibles:
