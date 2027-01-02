@@ -57,6 +57,7 @@ class Calculos(unittest.TestCase):
             def fila(lado, mid, propio):
                 f = dict(liga="NBA", fecha="hoy", partido=clave[2], tipo="Partido · GAME", pick=f"Gana → {lado}: Local Dos", mid=mid, equipos=propio)
                 experto.mezclar(f)
+                self.assertAlmostEqual(f["casas"], .66 if lado == "SÍ" else .34)   # el local es el favorito
                 return experto.final(f)
             self.assertAlmostEqual(fila("SÍ", .6, .7) + fila("NO", .4, .3), 1)
         finally:
