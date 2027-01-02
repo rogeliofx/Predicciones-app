@@ -10,7 +10,7 @@ def guion(version):
     return GUION.replace("__VERSION__", json.dumps(version))
 
 GUION = """<script>
-(()=>{const VERSION=__VERSION__, CLAVE='proedge-estado', INTENTO='proedge-intento', CAMPOS=['paga','kalshi','polymarket','fanduel'], todos=(s,x=document)=>[...x.querySelectorAll(s)];
+(()=>{const VERSION=__VERSION__, CLAVE='proedge-estado', INTENTO='proedge-intento', CAMPOS=['paga','kalshi','polymarket'], todos=(s,x=document)=>[...x.querySelectorAll(s)];
 const leer=k=>{try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}};
 const escribir=(k,v)=>{try{sessionStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
 // nombre fijo de cada desplegable, aunque cambien su orden o su porcentaje

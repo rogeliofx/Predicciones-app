@@ -1,7 +1,6 @@
 """Dónde paga mejor cada mercado: Kalshi o Polymarket EE. UU., ya con la comisión de cada sitio.
 
-Los precios de Polymarket salen de su web pública oficial (gateway.polymarket.us), sin clave. FanDuel Predicts no publica
-los suyos en ningún sitio gratuito, así que la app no los inventa: dice a partir de qué pago sería mejor."""
+Los precios de Polymarket salen de su web pública oficial (gateway.polymarket.us), sin clave."""
 import html, re, unicodedata
 from datetime import datetime, timezone
 import red
@@ -151,19 +150,18 @@ def cobros(f):
         v.append(("Polymarket", 100 / costo_poly(f["poly"]["precio"], f["poly"]["tasa"])))
     return sorted(v, key=lambda x: -x[1])
 
-def frase(v, fanduel=True):
+def frase(v):
     """Lo que paga cada sitio en una línea, con el mejor delante y en negrita."""
     texto = " · ".join(f"<strong>{s} ${x:.0f}</strong>" if i == 0 else f"{s} ${x:.0f}" for i, (s, x) in enumerate(v))
     if len(v) == 2 and round(v[0][1]) == round(v[1][1]):
         texto += " (casi igual)"
     if len(v) == 1:
         texto += " · Polymarket: sin precio"
-    return texto + (f"<br>FanDuel: solo es mejor si te da más de ${v[0][1]:.0f}" if fanduel else "")
+    return texto
 
 AVISO = ("<p>Lo que cobrarías en total por cada $100, con la comisión ya descontada, si aciertas. El mejor sitio va primero.</p>"
          "<p><strong>Mejor cuota no significa que compense:</strong> solo dice dónde es menos caro.</p>")
-NOTAS = ("<p><small>Polymarket es el de Estados Unidos, con su comisión normal. FanDuel no publica sus precios gratis: mira en FanDuel Predicts "
-         "cuánto te da y compáralo, o escríbelo en la calculadora de Combos. Son precios de la última actualización, para cantidades pequeñas. "
+NOTAS = ("<p><small>Polymarket es el de Estados Unidos, con su comisión normal. Son precios de la última actualización, para cantidades pequeñas. "
          "Margen, puntos y goles se comparan dentro de cada partido. Si un partido se aplaza, cada sitio tiene sus reglas.</small></p>")
 
 def comparar(filas, jugados):

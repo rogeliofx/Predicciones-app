@@ -354,7 +354,7 @@ def detalle_precio(f):
         casas = f" · casas {f['casas']:.0%}" if f.get("casas") is not None else ""
         extra = f"app {final(f):.0%} · equipos {f['equipos']:.0%}{casas} · Kalshi {f['mid']:.0%} · precio {f['precio']:.0%}{aviso}"
     if f.get("poly"):
-        extra += f"<br>Por cada $100 cobrarías: {poly.frase(poly.cobros(f), fanduel=False)}"
+        extra += f"<br>Por cada $100 cobrarías: {poly.frase(poly.cobros(f))}"
     extra += f"<br>Si aciertas ganas ${pago(f['precio']):.0f} por cada $100; si fallas pierdes los $100"
     return extra
 
