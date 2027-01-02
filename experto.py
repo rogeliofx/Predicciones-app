@@ -18,6 +18,7 @@ IA_HORAS, IA_TOPE = 30, .12   # cuánto dura un análisis de IA y cuánto puede 
 # Kalshi, casas y analista. En 4.238 partidos esta mezcla acierta igual que Kalshi solo; con más peso propio, empeora.
 PESOS, PESOS_SIN_CASAS = (.40, .40, .20), (.80, 0, .20)
 AUSENCIA = {"out": 1, "injured reserve": 1, "suspension": 1, "doubtful": .9, "questionable": .5, "day-to-day": .5}
+COMENTARIO = (("probable", .15), ("should play", .15), ("expected to play", .15), ("doubtful", .9))   # matiza a los que están en duda
 LIGAS = ("NBA", "NFL")
 CASAS, PRONOSTICO_ESPN, ANALISIS = {}, {}, {}
 
@@ -90,8 +91,12 @@ def leer_bajas(d):
             estado = i.get("status", "")
             ident = next((m.group(1) for l in i["athlete"].get("links", []) if (m := re.search(r"/id/(\d+)", l.get("href", "")))), None)
             if ident and estado.lower() in AUSENCIA:
+                p = AUSENCIA[estado.lower()]
+                if p == .5:
+                    nota = (i.get("shortComment") or "").lower()
+                    p = next((v for clave, v in COMENTARIO if clave in nota), p)
                 salida.setdefault(t.get("displayName"), {}).setdefault(ident, (
-                    AUSENCIA[estado.lower()], i["athlete"].get("displayName", "?"), estado, (i.get("details") or {}).get("returnDate")))
+                    p, i["athlete"].get("displayName", "?"), estado, (i.get("details") or {}).get("returnDate")))
     return salida
 
 def falta_el_dia(baja, fecha):
@@ -218,7 +223,7 @@ class NBA:
                 return 1 if sin <= 2 else .5 if sin <= 6 else 0   # sin jugar y sin parte médico: no está claro
             f = self.equipo(e, j["fecha"], juega)
             fichas.append(f)
-            notas[eq] = [f"{nombres.get(i, '?')} ({minutos:.0f} min por partido{'' if p == 0 else ', en duda'})"
+            notas[eq] = [f"{nombres.get(i, '?')} ({minutos:.0f} min por partido{'' if p == 0 else ', probable' if p > .8 else ', en duda'})"
                          for pierde, i, minutos, p in f["ausentes"][:5] if pierde > .5]
             if f["seguidos"]:
                 notas[eq].append("juega en días seguidos")
@@ -277,7 +282,7 @@ class NFL:
             for i, nombre in orden:   # cada suplente entra con la probabilidad de que falten los anteriores
                 p = 1 - falta_el_dia(lista[i], j["fecha"]) if i in lista else 1
                 valor += libre * p * self.valor(i)
-                notas[eq].append(f"mariscal {nombre}" + (" (baja)" if p <= .1 else " (en duda)" if p < 1 else ""))
+                notas[eq].append(f"mariscal {nombre}" + (" (baja)" if p <= .1 else " (probable)" if .8 < p < 1 else " (en duda)" if p < 1 else ""))
                 libre *= 1 - p
                 if libre < .05:
                     break
