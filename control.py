@@ -40,11 +40,20 @@ def liquidar(h, errores):
     except Exception as e:
         errores.append(f"Control de calidad sin resultados nuevos ({type(e).__name__})")
 
+def apartado(t, x):
+    """Predicciones de fútbol guardadas con un cálculo erróneo: se conservan, pero no cuentan para la nota ni el peso."""
+    serie = t.split("-")[0]
+    if x["l"] != "Fútbol":
+        return False
+    if serie.endswith("TCORNERS") or "1H" in serie or "2H" in serie:
+        return True   # un solo equipo o un solo tiempo calculados como partido completo
+    return serie.endswith("CORNERS") and x.get("calc") != 2   # «9+» calculado como «10+»
+
 def evaluar(h):
     """Por deporte y tipo de mercado: error de la app y de Kalshi, y el mejor peso."""
     grupos = {}
-    for x in h.values():
-        if x["r"] is not None:
+    for t, x in h.items():
+        if x["r"] is not None and not apartado(t, x):
             grupos.setdefault((x["l"], x["t"]), []).append(x)
     info = {}
     for clave, v in grupos.items():
@@ -91,11 +100,16 @@ def aplicar(filas, errores):
             h[t] = dict(l=f["liga"], t=f["tipo"], g=f"{f['partido']}|{f['fecha'].date()}",
                         f=f["fecha"].isoformat(), m=f["mid"], e=f["equipos"], r=None,
                         m0=x["m0"] if "m0" in x else x["m"], p0=x.get("p0"), v0=x.get("v0"), v=ahora.isoformat())
+            if f["tipo"] == "Córners":
+                h[t]["calc"] = 2   # versión del cálculo: las de antes quedan apartadas
     guardar(h)
     filas_html = "".join(
         f"<li><strong>{html.escape(l)} · {html.escape(t)}: {x['estado']}</strong><small>{x['n']} mercados de {x['partidos']} partidos · "
         f"error (menor es mejor): app {x['app']:.4f} · Kalshi {x['kalshi']:.4f} · solo equipos {x['equipos']:.4f}<br>"
         f"Peso de Kalshi usado: {x['peso']:.0%}</small></li>" for (l, t), x in sorted(info.items()))
-    pendientes = sum(x["r"] is None and not x.get("nulo") for x in h.values())
+    apartadas = sum(apartado(t, x) for t, x in h.items())
+    pendientes = sum(x["r"] is None and not x.get("nulo") and not apartado(t, x) for t, x in h.items())
     return (f"<h2>Control de calidad por mercado</h2><p>{pendientes} predicciones esperando resultado. "
-            f"Se juzga a partir de {MINIMO} partidos.</p><ul>{filas_html or '<li>Aún sin resultados.</li>'}</ul>")
+            f"Se juzga a partir de {MINIMO} partidos."
+            + (f" {apartadas} predicciones de fútbol mal calculadas quedan apartadas: se guardan, pero no cuentan." if apartadas else "")
+            + f"</p><ul>{filas_html or '<li>Aún sin resultados.</li>'}</ul>")
