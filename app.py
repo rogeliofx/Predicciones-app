@@ -503,6 +503,8 @@ def registro(filas, jugados, ruta="docs/historial.json"):
         a, b = j["marc"]["home"][0], j["marc"]["away"][0]
         if x and j["fin"] and (a != b or j.get("futbol")):   # en fútbol empatar es fallar
             x["ok"] = a != b and x["equipo"] == (j["local"] if a > b else j["visita"])
+        elif x and j["fin"] and a:   # empate de NFL: cuenta medio acierto, como paga Kalshi
+            x["ok"] = .5
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as fh:
         json.dump(h, fh, ensure_ascii=False)
@@ -516,7 +518,7 @@ def registro(filas, jugados, ruta="docs/historial.json"):
         brier = lambda k: sum((x[k] - x["ok"]) ** 2 for x in c) / len(c)
         nota = (f"<br>Error en {len(c)} partidos (menor es mejor): Kalshi {brier('mid'):.3f} · "
                 f"equipos {brier('p'):.3f} · combinada {brier('comb'):.3f}")
-    return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok} de {len(r)} · "
+    return (f"<ul><li><b>{ok / len(r):.0%}</b>Favoritos acertados<small>{ok:g} de {len(r)} · "
             f"según los precios se esperaban {esperado:.1f}{nota}<br>Con menos de 100 partidos, la diferencia puede ser suerte.</small></li></ul>")
 
 def valor_y_calibracion(liga, juegos, filas):
@@ -567,8 +569,20 @@ def tarjeta_valor(o):
             f"<br>Valor esperado por cada 100 dólares: {100 * o['edge'] / o['costo']:+.0f} · compra máxima aprox. {o['ia'] - .04:.0%}"
             f"<br>Probabilidad mínima para no perder: {o['costo']:.0%} · perderías {1 - o['ia']:.0%} de las veces</small></li>")
 
-def papel(ops, jugados, ruta="docs/papel.json"):
-    """Compra simulada de $100 en cada oportunidad, al primer precio visto."""
+def precio_de(costo):
+    """Precio ASK a partir del costo con comisión (inversa de precio + .07 * precio * (1 - precio))."""
+    return (1.07 - math.sqrt(1.07 ** 2 - .28 * costo)) / .14
+
+def resumen_clv(h):
+    """CLV: precio justo justo antes del partido menos el precio al que se compró."""
+    v = [x["cierre"] - x["precio"] for x in h.values() if x["ganancia"] is not None and x.get("cierre") is not None]
+    if not v:
+        return "<br>CLV: aún sin operaciones cerradas con precio de cierre."
+    return (f"<br>CLV medio: {100 * sum(v) / len(v):+.1f} puntos en {len(v)} operaciones · compró mejor que el cierre en "
+            f"{sum(x > 0 for x in v) / len(v):.0%}. El cierre es el último precio visto, hasta una hora o más antes del partido.")
+
+def papel(ops, filas, jugados, ruta="docs/papel.json"):
+    """Compra simulada de $100 en cada oportunidad, al primer precio visto. Guarda también el último antes del partido."""
     try:
         with open(ruta, encoding="utf-8") as fh:
             h = json.load(fh)
@@ -576,20 +590,31 @@ def papel(ops, jugados, ruta="docs/papel.json"):
         h = {}
     for o in ops:
         h.setdefault(f"{o['partido']}|{o['fecha'].isoformat()}", dict(equipo=o["equipo"], costo=o["costo"], ia=o["ia"], ganancia=None))
+    for x in h.values():
+        x.setdefault("precio", round(precio_de(x["costo"]), 4))   # también en las guardadas antes de este cambio
+    for f in filas:   # solo hay partidos que no han empezado
+        x = h.get(f"{f['partido']}|{f['fecha'].isoformat()}")
+        if (x and f["tipo"] in ("Partido · GAME", "GAME") and "→ SÍ:" in f["pick"]
+                and base.coincide(f["pick"].split("SÍ: ")[-1], x["equipo"])):
+            x["cierre"], x["cierre_visto"] = f["mid"], datetime.now(timezone.utc).isoformat()
     for j in jugados:
         x = h.get(f"{j['visita']} @ {j['local']}|{j['fecha'].isoformat()}")
         a, b = j["marc"]["home"][0], j["marc"]["away"][0]
         if x and j["fin"] and a != b:
             gano = x["equipo"] == (j["local"] if a > b else j["visita"])
             x["ganancia"] = 100 * (1 - x["costo"]) / x["costo"] if gano else -100
+        elif x and j["fin"] and a:   # empate de NFL: cada contrato paga 50¢
+            x["ganancia"], x["empate"] = 100 * (.5 - x["costo"]) / x["costo"], True
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
     with open(ruta, "w", encoding="utf-8") as fh:
         json.dump(h, fh, ensure_ascii=False)
     r = [x["ganancia"] for x in h.values() if x["ganancia"] is not None]
+    ganadas = sum(x["ganancia"] > 0 and not x.get("empate") for x in h.values() if x["ganancia"] is not None)
+    empates = sum(bool(x.get("empate")) for x in h.values())
     if not r:
         return f"<ul><li>Operaciones simuladas abiertas: {len(h)}. Aún sin resultados.</li></ul>"
-    return (f"<ul><li><strong>Operaciones simuladas</strong><small>{len(r)} cerradas · ganadas {sum(g > 0 for g in r)} · "
-            f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.</small></li></ul>")
+    return (f"<ul><li><strong>Operaciones simuladas</strong><small>{len(r)} cerradas · ganadas {ganadas} · empates {empates} · "
+            f"resultado ${sum(r):+.0f} · ROI {sum(r) / (100 * len(r)):+.1%}<br>Con menos de 200 operaciones no demuestra ventaja.{resumen_clv(h)}</small></li></ul>")
 
 def main():
     inicio = time.time()
@@ -643,7 +668,7 @@ def main():
     tarjetas = "".join(map(tarjeta_valor, sorted(ops, key=lambda o: -o["edge"] / o["costo"])))
     INFO["valor"] = ("<h2>Oportunidades de valor</h2><p>Estimaciones del modelo, sin demostrar con dinero. Úsalas primero en simulación.</p>"
                      f"<ul>{tarjetas or '<li>NO BET: sin oportunidad que cumpla los criterios</li>'}</ul>")
-    INFO["calidad"] = INFO.get("control", "") + papel(ops, jugados, "docs/papel.json") + "".join(calidad)
+    INFO["calidad"] = INFO.get("control", "") + papel(ops, filas, jugados, "docs/papel.json") + "".join(calidad)
     datos, avisos = estudio.actualizar(por_liga)
     errores += avisos
     validas, tabla = estudio.analizar(datos)
