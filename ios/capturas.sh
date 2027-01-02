@@ -32,8 +32,12 @@ app=$(find /tmp/dd/Build/Products -name 'ProEdge.app' -maxdepth 3 | head -1)
 foto() {   # aparato, nombre, argumentos
   limite 30 xcrun simctl terminate "$1" com.proedgeai.app 2>/dev/null
   limite 90 xcrun simctl launch "$1" com.proedgeai.app "${@:3}" > /dev/null || { anotar "no abre: $2"; return; }
-  sleep 8
-  limite 60 xcrun simctl io "$1" screenshot --type=jpeg "$destino/$2.jpg" 2>/dev/null || anotar "sin captura: $2"
+  for _ in 1 2 3 4; do   # una pantalla negra pesa muy poco: aún no ha terminado de abrirse
+    sleep 8
+    limite 60 xcrun simctl io "$1" screenshot --type=jpeg "$destino/$2.jpg" 2>/dev/null
+    [ "$(stat -f %z "$destino/$2.jpg" 2>/dev/null || echo 0)" -gt 200000 ] && return
+  done
+  anotar "captura dudosa: $2"
 }
 preparar() {
   limite 400 xcrun simctl bootstatus "$1" -b > /dev/null && limite 200 xcrun simctl install "$1" "$app" && anotar "listo: $2" || { anotar "no arranca: $2"; return 1; }

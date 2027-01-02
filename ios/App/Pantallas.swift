@@ -129,7 +129,7 @@ struct PantallaVivo: View {
         NavigationStack {
             Lista(titulo: "En vivo") {
                 if let d = almacen.datos {
-                    Text("Actualizado \(d.generado.corta). El porcentaje es el de antes del partido.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("El porcentaje es el de antes del partido. Actualizado: \(d.generado.corta)").font(.subheadline).foregroundStyle(.secondary)
                     if d.vivos.isEmpty { ContentUnavailableView("No hay partidos en juego", systemImage: "sportscourt") }
                     Rejilla {
                         ForEach(d.vivos) { v in
