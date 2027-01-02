@@ -1,1 +1,1 @@
-Dos cuentas simuladas de $1.000, sin dinero real. Las escribe `simulador.py` en cada actualización y las lee la oficina del proyecto. `principal.json` es la principal (del 20% al 50% en cada compra) y `medicion.json`, la de medición (compras pequeñas). No forman parte de la página.
+Tres cuentas simuladas de $1.000, sin dinero real. Las escribe `simulador.py` en cada actualización y las lee la oficina del proyecto: `principal.json` (del 20% al 50% en cada compra), `combos.json` (combos de 2 o 3 partidos) y `medicion.json` (compras pequeñas). No forman parte de la página.

@@ -1,13 +1,14 @@
-"""Dos cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
+"""Tres cuentas simuladas de $1.000 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
 
 Principal (principal.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
 Medición (medicion.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
+Combos (combos.json): combos de 2 o 3 partidos que, si aciertan, ganan cerca del doble de lo arriesgado. Su precio es una estimación.
 No aparecen en la app: las lee la oficina del proyecto."""
-import math
+import itertools, math
 from datetime import datetime, timedelta, timezone
-import poly, red
+import combos_dia, poly, red
 
-RUTA, FUERTE = "simulacion/medicion.json", "simulacion/principal.json"
+RUTA, FUERTE, COMBOS = "simulacion/medicion.json", "simulacion/principal.json", "simulacion/combos.json"
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
 CAPITAL, RIESGO = 1000.0, .5           # capital inicial y parte máxima en juego a la vez
 VENTAJA = .005                        # la app ve al menos medio punto más de lo que cuesta, comisión incluida
@@ -15,6 +16,7 @@ PARTE = {"ventaja": .03, "prueba": .015}   # parte del capital en cada compra
 POR_PARTIDO, HORAS = 3, 36            # compras por partido y antelación máxima
 MINIMA, MAXIMA = .2, .5               # parte del capital en cada compra de la cuenta principal
 PEOR = -.005                          # la principal compra si cuesta, como mucho, medio punto más de lo que ve la app
+GANANCIA = 1.8, 2.3                   # lo que gana un combo por cada dólar arriesgado: se busca el doble
 
 def comision(sitio, n, precio, tasa):
     c = (.07 if sitio == "Kalshi" else tasa) * n * precio * (1 - precio)
@@ -36,8 +38,9 @@ def valor(c):
 
 def cerrar(c, ahora, pedir=red.pedir):
     """Cobra lo que Kalshi ya liquidó. Lo comprado en Polymarket se resuelve con el mismo mercado en Kalshi."""
-    listos = [x for x in c["abiertas"] if datetime.fromisoformat(x["f"]) < ahora - timedelta(hours=1)]
-    tickers = sorted({x["ticker"] for x in listos})
+    lados = lambda x: x.get("piernas") or [dict(t=x["ticker"], f=x["f"])]   # un combo tiene un mercado por partido
+    empezo = lambda p: datetime.fromisoformat(p["f"]) < ahora - timedelta(hours=1)
+    tickers = sorted({p["t"] for x in c["abiertas"] for p in lados(x) if empezo(p)})
     pagos = {}
     for i in range(0, len(tickers), 100):
         for m in pedir(API, {"tickers": ",".join(tickers[i:i + 100]), "limit": 200}).get("markets", []):
@@ -45,9 +48,11 @@ def cerrar(c, ahora, pedir=red.pedir):
                 pagos[m["ticker"]] = float(m["result"] == "yes")
             elif m.get("result") == "scalar" and m.get("settlement_value_dollars") not in (None, ""):
                 pagos[m["ticker"]] = float(m["settlement_value_dollars"])   # empate o partido cancelado
-    for x in listos:
-        if x["ticker"] in pagos:
-            pago = pagos[x["ticker"]] if x["si"] else 1 - pagos[x["ticker"]]
+    for x in c["abiertas"]:
+        v = [pagos.get(p["t"]) for p in lados(x)]
+        pago = 0.0 if x.get("piernas") and 0.0 in v else None if None in v else math.prod(v)   # un combo se pierde con un solo fallo
+        if pago is not None:
+            pago = pago if x["si"] else 1 - pago
             x.update(pago=pago, cobrado=round(pago * x["n"], 2), cerrada=ahora.isoformat())
             x["resultado"] = round(x["cobrado"] - x["pagado"], 2)
             c["libre"] = round(c["libre"] + x["cobrado"], 2)
@@ -110,6 +115,46 @@ def comprar_fuerte(c, filas, final, ahora, pedir=red.pedir):
         anotar(c, f, sitio, n, precio, pagado, p, "ventaja" if p - pagado / n >= VENTAJA else "sin ventaja", ahora)
         partidos.add((f["partido"], f["fecha"].isoformat()))
         veces[f["liga"], f["tipo"]] = veces.get((f["liga"], f["tipo"]), 0) + 1
+
+def comprar_combos(c, filas, final, ahora, permitidos=None):
+    """Combos de 2 o 3 partidos distintos que ganen cerca del doble de lo arriesgado, el mejor según la app. Cada uno usa el 20% del capital."""
+    usados = {(p["g"], p["f"]) for x in c["abiertas"] for p in x["piernas"]}
+    repetidos = {x["ticker"] for x in c["abiertas"] + c["cerradas"]}
+    pronto = [f for f in filas if ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(hours=HORAS)]
+    por_partido = {}
+    for p in combos_dia.candidatas(pronto, final, permitidos):
+        por_partido.setdefault((p["g"], p["f"]), []).append(p)
+    valor_de = lambda p: p["app"] / p["precio"]
+    # la mejor de cada partido en tres niveles de precio, para poder llegar al doble con 2 o con 3 partidos
+    lista = [p for v in por_partido.values() for a, b in ((.2, .5), (.5, .65), (.65, .93))
+             for p in sorted((p for p in v if a <= p["precio"] < b), key=valor_de, reverse=True)[:1]]
+    lista = sorted(lista, key=valor_de, reverse=True)[:60]
+    posibles = []
+    for n in (2, 3):
+        for k in itertools.combinations(lista, n):
+            if len({(p["g"], p["f"]) for p in k}) < n or not .22 <= math.prod(p["precio"] for p in k) <= .42:
+                continue
+            m = combos_dia.medir(k)
+            sitio, cobro = combos_dia.cobros(k, m)[0]
+            if GANANCIA[0] <= cobro / 100 - 1 <= GANANCIA[1]:
+                posibles.append((m["app"] * cobro - 100, sitio, 100 / cobro, m, k))
+    posibles.sort(key=lambda o: -o[0])
+    for media, sitio, costo, m, k in posibles:
+        if c["libre"] < MINIMA * valor(c) or valor(c) < 1:
+            break
+        nombre = "+".join(sorted(p["t"] for p in k))
+        if nombre in repetidos or any((p["g"], p["f"]) in usados for p in k):
+            continue   # cada partido, en un solo combo a la vez
+        n = int(MINIMA * valor(c) / costo)
+        if not n:
+            break
+        k = sorted(k, key=lambda p: p["f"])
+        pagado = round(n * costo, 2)
+        c["abiertas"].append(dict(ticker=nombre, si=True, pick="", l="Combo", t=f"{len(k)} partidos", g=" + ".join(p["g"] for p in k), f=k[-1]["f"],
+                                  piernas=[{q: p[q] for q in ("t", "n", "g", "l", "f", "app", "precio")} for p in k], sitio=sitio, precio=round(costo, 4), n=n,
+                                  pagado=pagado, p=round(m["app"], 4), m=round(m["kalshi"], 4), media=round(media, 1), motivo="combo", v=ahora.isoformat()))
+        c["libre"] = round(c["libre"] - pagado, 2)
+        usados |= {(p["g"], p["f"]) for p in k}
 
 def comprar(c, filas, final, ahora):
     """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""
@@ -178,4 +223,6 @@ def pasada(ruta, compra, filas, final, ahora):
 
 def actualizar(filas, final, ahora=None):
     ahora = ahora or datetime.now(timezone.utc)
-    return pasada(FUERTE, comprar_fuerte, filas, final, ahora), pasada(RUTA, comprar, filas, final, ahora)
+    def combos(c, filas, final, ahora):
+        comprar_combos(c, filas, final, ahora, combos_dia.permitidos([]))
+    return tuple(pasada(ruta, compra, filas, final, ahora) for ruta, compra in ((FUERTE, comprar_fuerte), (RUTA, comprar), (COMBOS, combos)))
