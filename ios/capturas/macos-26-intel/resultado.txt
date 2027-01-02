@@ -10,3 +10,4 @@ Test Case '-[Pruebas.Pruebas testLeeLosDatos]' passed (0.026 seconds).
 Test Case '-[Pruebas.Pruebas testSorpresasSonPocoProbables]' passed (0.026 seconds).
 Test Case '-[Pruebas.Pruebas testSuscripcion]' passed (2.906 seconds).
 Test Case '-[Pruebas.Pruebas testVariosALaVez]' passed (0.031 seconds).
+06:40:39 listo: ipad
