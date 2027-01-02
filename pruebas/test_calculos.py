@@ -150,6 +150,26 @@ class Calculos(unittest.TestCase):
         self.assertAlmostEqual(c["libre"], esperado, places=2)
         self.assertEqual({x["pago"] for x in c["cerradas"] if not x["si"]}, {0})
 
+    def test_cuenta_principal_compra_del_20_al_50(self):
+        ahora, juego = datetime(2027, 1, 2, 12, tzinfo=timezone.utc), datetime(2027, 1, 2, 20, tzinfo=timezone.utc)
+        filas = [dict(liga="NBA", tipo=f"Tipo {i % 4}", pick="x → NO: y" if i % 2 else "x → SÍ: y", precio=.7, mid=.69, equipos=.5, ticker=f"T{i}",
+                      fecha=juego, partido=f"Partido {i // 2}", final=(.72, .85, .95)[i % 3]) for i in range(40)]
+        kalshi = lambda cuantos: lambda u, q: {"markets": [dict(ticker=q["tickers"], yes_ask_dollars="0.7", no_ask_dollars="0.7", yes_ask_size_fp=str(cuantos), yes_bid_size_fp=str(cuantos))]}
+        nueva = lambda: dict(libre=300.0, abiertas=[], cerradas=[], curva=[])
+        c = nueva()
+        simulador.comprar_fuerte(c, filas, lambda f: f["final"], ahora, kalshi(5000))
+        self.assertTrue(c["abiertas"])
+        for x in c["abiertas"]:
+            self.assertTrue(300 * .2 - 2 <= x["pagado"] <= 300 * .5, x["pagado"])
+        self.assertAlmostEqual(simulador.valor(c), 300)
+        self.assertGreaterEqual(c["libre"], 0)
+        self.assertEqual(len({x["g"] for x in c["abiertas"]}), len(c["abiertas"]))   # una por partido
+        vacio = nueva()
+        simulador.comprar_fuerte(vacio, filas, lambda f: f["final"], ahora, kalshi(3))   # casi nada a la venta
+        self.assertEqual(vacio["abiertas"], [])
+        self.assertAlmostEqual(simulador.parte_fuerte(.5), .2)
+        self.assertAlmostEqual(simulador.parte_fuerte(.95), .5)
+
     def test_simulacion_empate_paga_la_mitad(self):
         x = dict(ticker="A", si=False, n=10, pagado=5.2, f="2027-01-02T01:00:00+00:00")
         c = dict(libre=100.0, abiertas=[x], cerradas=[])

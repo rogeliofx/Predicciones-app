@@ -1,17 +1,20 @@
-"""Cuenta simulada de $300: compra con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
+"""Dos cuentas simuladas de $300 con los precios reales de Kalshi y Polymarket EE. UU., sin dinero real.
 
-Nunca tiene más de la mitad del capital en juego. Sirve para ver qué mercados funcionan con los porcentajes de la app.
-FanDuel Predicts no publica sus precios, así que no entra. No aparece en la app: la lee la oficina del proyecto."""
+Principal (fuerte.json): cada compra usa entre el 20% y el 50% del capital, como pidió el dueño de la app.
+Medición (cuenta.json): muchas compras pequeñas, con la mitad del capital en juego como máximo, para saber qué mercados funcionan.
+No aparecen en la app: las lee la oficina del proyecto."""
 import math
 from datetime import datetime, timedelta, timezone
 import poly, red
 
-RUTA = "simulacion/cuenta.json"
+RUTA, FUERTE = "simulacion/cuenta.json", "simulacion/fuerte.json"
 API = "https://api.elections.kalshi.com/trade-api/v2/markets"
 CAPITAL, RIESGO = 300.0, .5           # capital inicial y parte máxima en juego a la vez
 VENTAJA = .005                        # la app ve al menos medio punto más de lo que cuesta, comisión incluida
 PARTE = {"ventaja": .03, "prueba": .015}   # parte del capital en cada compra
 POR_PARTIDO, HORAS = 3, 36            # compras por partido y antelación máxima
+MINIMA, MAXIMA = .2, .5               # parte del capital en cada compra de la cuenta principal
+PEOR = -.005                          # la principal compra si cuesta, como mucho, medio punto más de lo que ve la app
 
 def comision(sitio, n, precio, tasa):
     c = (.07 if sitio == "Kalshi" else tasa) * n * precio * (1 - precio)
@@ -51,16 +54,66 @@ def cerrar(c, ahora, pedir=red.pedir):
             c["cerradas"].append(x)
     c["abiertas"] = [x for x in c["abiertas"] if "pago" not in x]
 
-def comprar(c, filas, final, ahora):
-    """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""
-    opciones = []
+def candidatas(filas, final, ahora, desde, hasta):
+    """[(ventaja, sitio, precio, tasa, fila)] de los próximos partidos con análisis propio, de la mejor a la peor."""
+    v = []
     for f in filas:
         if not f.get("ticker") or f.get("equipos") is None or not ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(hours=HORAS):
             continue
         costo, sitio, precio, tasa = mejor_sitio(f)
-        if .05 <= precio <= .95:
-            opciones.append((final(f) - costo, sitio, precio, tasa, f))
-    opciones.sort(key=lambda o: -o[0])
+        if desde <= precio <= hasta:
+            v.append((final(f) - costo, sitio, precio, tasa, f))
+    return sorted(v, key=lambda o: -o[0])
+
+def anotar(c, f, sitio, n, precio, pagado, p, motivo, ahora):
+    c["abiertas"].append(dict(ticker=f["ticker"], si="→ SÍ:" in f["pick"], pick=f["pick"], l=f["liga"], t=f["tipo"], g=f["partido"], f=f["fecha"].isoformat(),
+                              sitio=sitio, precio=round(precio, 4), n=n, pagado=pagado, p=round(p, 4), m=round(f["mid"], 4),
+                              motivo=motivo, v=ahora.isoformat()))
+    c["libre"] = round(c["libre"] - pagado, 2)
+
+def en_venta(f, pedir=red.pedir):
+    """(precio, contratos a la venta) ahora mismo en Kalshi para el lado de esta fila."""
+    m = (pedir(API, {"tickers": f["ticker"], "limit": 1}).get("markets") or [{}])[0]
+    si = "→ SÍ:" in f["pick"]
+    oferta, cuantos = (m.get("yes_ask_dollars"), m.get("yes_ask_size_fp")) if si else (m.get("no_ask_dollars"), m.get("yes_bid_size_fp"))
+    return float(oferta or 0), int(float(cuantos or 0))
+
+def parte_fuerte(p):
+    """Del 20% al 50% del capital: más cuanto más probable lo ve la app (55% o menos, el mínimo; 90% o más, el máximo)."""
+    return MINIMA + (MAXIMA - MINIMA) * max(0, min(1, (p - .55) / .35))
+
+def comprar_fuerte(c, filas, final, ahora, pedir=red.pedir):
+    """Pocas compras grandes: una por partido, del lado que la app ve más probable, y variando el tipo de mercado."""
+    veces = {}
+    for x in c["abiertas"] + c["cerradas"]:
+        veces[x["l"], x["t"]] = veces.get((x["l"], x["t"]), 0) + 1
+    partidos = {(x["g"], x["f"]) for x in c["abiertas"] + c["cerradas"]}
+    opciones = [o for o in candidatas(filas, final, ahora, .5, .92) if o[0] >= PEOR]
+    while opciones and c["libre"] >= MINIMA * valor(c) and valor(c) >= 1:
+        opciones.sort(key=lambda o: .002 * veces.get((o[4]["liga"], o[4]["tipo"]), 0) - o[0])
+        _, sitio, precio, tasa, f = opciones.pop(0)
+        if (f["partido"], f["fecha"].isoformat()) in partidos:
+            continue
+        p, hay = final(f), None
+        if sitio == "Kalshi":   # compras grandes: se mira el precio de este momento y cuántos contratos hay a la venta
+            precio, hay = en_venta(f, pedir)
+            if not .5 <= precio <= .92 or p - poly.costo_kalshi(precio) < PEOR:
+                continue
+        tope = min(parte_fuerte(p) * valor(c), c["libre"])
+        n = int(tope / precio)
+        while n and n * precio + comision(sitio, n, precio, tasa) > tope + 1e-9:
+            n -= 1
+        n = n if hay is None else min(n, hay)
+        pagado = round(n * precio + comision(sitio, n, precio, tasa), 2)
+        if not n or pagado < MINIMA * valor(c) - 2:   # menos de un 20%, salvo el redondeo a contratos enteros
+            continue
+        anotar(c, f, sitio, n, precio, pagado, p, "ventaja" if p - pagado / n >= VENTAJA else "sin ventaja", ahora)
+        partidos.add((f["partido"], f["fecha"].isoformat()))
+        veces[f["liga"], f["tipo"]] = veces.get((f["liga"], f["tipo"]), 0) + 1
+
+def comprar(c, filas, final, ahora):
+    """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""
+    opciones = candidatas(filas, final, ahora, .05, .95)
     grupo = lambda l, t: f"{l}|{t}"
     veces, partidos, usados = {}, {}, {x["ticker"] for x in c["abiertas"] + c["cerradas"]}
     for x in c["abiertas"] + c["cerradas"]:
@@ -78,10 +131,7 @@ def comprar(c, filas, final, ahora):
         if not n:
             return False
         pagado = round(n * precio + comision(sitio, n, precio, tasa), 2)
-        c["abiertas"].append(dict(ticker=f["ticker"], si="→ SÍ:" in f["pick"], pick=f["pick"], l=f["liga"], t=f["tipo"], g=f["partido"], f=f["fecha"].isoformat(),
-                                  sitio=sitio, precio=round(precio, 4), n=n, pagado=pagado, p=round(final(f), 4), m=round(f["mid"], 4),
-                                  motivo=motivo, v=ahora.isoformat()))
-        c["libre"] = round(c["libre"] - pagado, 2)
+        anotar(c, f, sitio, n, precio, pagado, final(f), motivo, ahora)
         usados.add(f["ticker"]); ya.add(f["tipo"])
         veces[grupo(f["liga"], f["tipo"])] = veces.get(grupo(f["liga"], f["tipo"]), 0) + 1
         return True
@@ -108,18 +158,24 @@ def cierre(c, filas, ahora):
         if (x["ticker"], x["si"]) in medios:
             x["cierre"] = round(medios[x["ticker"], x["si"]], 4)
 
-def actualizar(filas, final, ahora=None):
-    ahora = ahora or datetime.now(timezone.utc)
-    c = red.leer_json(RUTA, None) or dict(inicio=ahora.isoformat(), capital=CAPITAL, libre=CAPITAL, abiertas=[], cerradas=[], curva=[])
+def pasada(ruta, compra, filas, final, ahora):
+    c = red.leer_json(ruta, None) or dict(inicio=ahora.isoformat(), capital=CAPITAL, libre=CAPITAL, abiertas=[], cerradas=[], curva=[])
     try:
         cerrar(c, ahora)
     except Exception as e:
         print("Simulación: sin resultados nuevos", type(e).__name__, e)
-    comprar(c, filas, final, ahora)
+    try:
+        compra(c, filas, final, ahora)
+    except Exception as e:   # lo ya comprado se guarda igual
+        print("Simulación: compra interrumpida", type(e).__name__, e)
     cierre(c, filas, ahora)
     c["actualizada"] = ahora.isoformat()
     punto = [ahora.isoformat()[:13], round(valor(c), 2)]   # uno por hora; solo si cambió
     if not c["curva"] or c["curva"][-1][1] != punto[1]:
         c["curva"].append(punto)
-    red.guardar_json(RUTA, c)
+    red.guardar_json(ruta, c)
     return c
+
+def actualizar(filas, final, ahora=None):
+    ahora = ahora or datetime.now(timezone.utc)
+    return pasada(FUERTE, comprar_fuerte, filas, final, ahora), pasada(RUTA, comprar, filas, final, ahora)

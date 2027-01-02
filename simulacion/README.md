@@ -1,1 +1,1 @@
-Cuenta simulada de $300, sin dinero real. La escribe `simulador.py` en cada actualización y la lee la oficina del proyecto. No forma parte de la página.
+Dos cuentas simuladas de $300, sin dinero real. Las escribe `simulador.py` en cada actualización y las lee la oficina del proyecto. `fuerte.json` es la principal (del 20% al 50% en cada compra) y `cuenta.json`, la de medición (compras pequeñas). No forman parte de la página.
