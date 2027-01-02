@@ -1,0 +1,220 @@
+{
+ "generado": "2027-01-02T06:01:31+00:00",
+ "partidos": {
+  "NFL|2027-01-02T21:30:00+00:00|Washington Commanders @ Jacksonville Jaguars": {
+   "p_local": 0.74,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Jacksonville llega mejor y su defensa es la más fuerte de la liga por jugada, pero podría cuidar a jugadores tocados.",
+   "razones": [
+    "Washington juega sin los safeties Quan Martin y Percy Butler, y su defensa contra el pase ya era floja.",
+    "Jacksonville pierde al receptor Brian Thomas; se espera que Travis Hunter juegue.",
+    "Washington necesita ganar para seguir vivo en su división."
+   ],
+   "fuentes": [
+    {
+     "titulo": "Yahoo Sports: previa del sábado",
+     "url": "https://sports.yahoo.com/nfl/article/nfl-saturday-week-17-preview-commanders-still-chasing-nfc-east-title-but-have-big-challenge-vs-jaguars-172920710.html"
+    },
+    {
+     "titulo": "NFL.com: parte médico de la semana 17",
+     "url": "https://www.nfl.com/news/nfl-week-17-injury-report-2026-season"
+    }
+   ]
+  },
+  "NFL|2027-01-03T01:00:00+00:00|Kansas City Chiefs @ Los Angeles Chargers": {
+   "p_local": 0.22,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Kansas City se asegura los playoffs si gana; los Chargers tienen 3-12 y no han ganado en casa.",
+   "razones": [
+    "Mahomes entrenó toda la semana y no aparece en duda.",
+    "Kansas City juega sin Worthy ni su pateador Butker, y su ataque lleva cinco partidos anotando poco.",
+    "Los Chargers han ganado dos de tres desde que cambiaron al entrenador de ataque."
+   ],
+   "fuentes": [
+    {
+     "titulo": "The Spread: previa",
+     "url": "https://www.thespread.com/nfl-articles/chiefs-vs-chargers-odds-preview-january-2-2027/"
+    },
+    {
+     "titulo": "NFL.com: parte médico de la semana 17",
+     "url": "https://www.nfl.com/news/nfl-week-17-injury-report-2026-season"
+    }
+   ]
+  },
+  "NBA|2027-01-02T18:00:00+00:00|Cleveland Cavaliers @ Charlotte Hornets": {
+   "p_local": 0.42,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Cleveland llega en buen momento y a Charlotte le faltan dos de sus mejores tiradores.",
+   "razones": [
+    "Charlotte no tiene a Coby White ni a Kon Knueppel.",
+    "Cleveland ha ganado seis de sus últimos ocho.",
+    "Jarrett Allen y Jaylon Tyson son duda en Cleveland: revisarlo antes del partido."
+   ],
+   "fuentes": [
+    {
+     "titulo": "Yahoo Sports: previa",
+     "url": "https://sports.yahoo.com/nba/articles/cavs-hornets-preview-watch-odds-023000613.html"
+    },
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-02T22:00:00+00:00|New York Knicks @ Denver Nuggets": {
+   "p_local": 0.67,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Denver está en mejor forma y juega en casa, pero le faltan varios jugadores de rotación.",
+   "razones": [
+    "Denver no tiene a Hachimura, Derrick Jones Jr., Brazile ni al sancionado Dunn.",
+    "Nueva York perdió en Phoenix y lleva 4-6 en sus últimos diez; sin Clarkson ni McBride.",
+    "Hay informes distintos sobre OG Anunoby: revisarlo antes del partido."
+   ],
+   "fuentes": [
+    {
+     "titulo": "Hoops Nightly: previa",
+     "url": "https://hoopsnightly.com/games/2027-01-02-nyk-at-den"
+    },
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T00:00:00+00:00|Minnesota Timberwolves @ Indiana Pacers": {
+   "p_local": 0.46,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Partido parejo: a los dos les faltan piezas importantes.",
+   "razones": [
+    "Minnesota juega sin Kuminga, Hyland ni Beringer; Shannon es duda.",
+    "Indiana sigue sin Haliburton ni Quenton Jackson."
+   ],
+   "fuentes": [
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T00:00:00+00:00|Miami Heat @ New Orleans Pelicans": {
+   "p_local": 0.34,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Miami llega más completo, aunque Nueva Orleans puede recuperar a sus titulares.",
+   "razones": [
+    "Zion Williamson y Saddiq Bey figuran como probables, mejor de lo que suponen los datos.",
+    "Michael Porter Jr. y Herb Jones siguen en duda."
+   ],
+   "fuentes": [
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T00:30:00+00:00|Dallas Mavericks @ Atlanta Hawks": {
+   "p_local": 0.6,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Dallas jugó anoche y viaja con una lista larga de bajas; Atlanta está descansado.",
+   "razones": [
+    "Dallas ganó en Houston sin sus cinco titulares habituales, así que el equipo de suplentes llega con minutos en las piernas.",
+    "Flagg, Irving, Gafford y Washington no jugaron el viernes.",
+    "Atlanta tampoco tiene a Jalen Johnson ni a Landale."
+   ],
+   "fuentes": [
+    {
+     "titulo": "Hoops Nightly: previa",
+     "url": "https://hoopsnightly.com/games/2027-01-02-dal-at-atl"
+    },
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T01:00:00+00:00|Los Angeles Lakers @ Chicago Bulls": {
+   "p_local": 0.35,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Los Lakers son mejores; la duda está en sus pívots.",
+   "razones": [
+    "Josh Giddey es duda en Chicago por la espalda.",
+    "Walker Kessler es duda en los Lakers por enfermedad."
+   ],
+   "fuentes": [
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T01:00:00+00:00|Utah Jazz @ Oklahoma City Thunder": {
+   "p_local": 0.81,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Utah jugó anoche y viene con varias bajas.",
+   "razones": [
+    "Utah no tuvo el viernes a Hayes, Nurkic ni Ace Bailey.",
+    "Oklahoma City sigue sin Chet Holmgren ni Ajay Mitchell."
+   ],
+   "fuentes": [
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T01:30:00+00:00|Brooklyn Nets @ Golden State Warriors": {
+   "p_local": 0.66,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Los datos no recogen todavía lo más importante: Golden State estrena a Anthony Davis y se espera que juegue Curry.",
+   "razones": [
+    "Davis no está en el parte médico y apunta a titular en su debut.",
+    "Steve Kerr dijo que Curry debería jugar.",
+    "Faltan Podziemski, Melton, Payton y Butler, y un equipo recién cambiado puede tardar en encajar."
+   ],
+   "fuentes": [
+    {
+     "titulo": "Heavy: parte de los Warriors",
+     "url": "https://heavy.com/sports/nba/golden-state-warriors/injury-report-vs-nets-january-2"
+    },
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T02:00:00+00:00|Sacramento Kings @ Phoenix Suns": {
+   "p_local": 0.83,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Sin noticias que cambien lo que dicen los datos: Phoenix es claro favorito.",
+   "razones": [
+    "Phoenix sigue sin Dillon Brooks.",
+    "De'Andre Hunter es duda en Sacramento."
+   ],
+   "fuentes": [
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  },
+  "NBA|2027-01-03T03:00:00+00:00|Boston Celtics @ Portland Trail Blazers": {
+   "p_local": 0.4,
+   "visto": "2027-01-02T06:01:31+00:00",
+   "resumen": "Boston lleva 14 victorias seguidas, pero juega en días seguidos y con viaje.",
+   "razones": [
+    "Tatum y Robinson descansaron el viernes, lo que apunta a que pueden jugar en Portland.",
+    "Paul George salió del partido del viernes con molestias en el brazo, según ESPN.",
+    "Ja Morant es duda en Portland por enfermedad."
+   ],
+   "fuentes": [
+    {
+     "titulo": "ESPN: 14ª victoria seguida de Boston",
+     "url": "https://www.espn.com/nba/story/_/id/50943121/george-scores-33-points-boston-celtics-win-14th-straight"
+    },
+    {
+     "titulo": "ESPN: parte médico NBA",
+     "url": "https://www.espn.com/nba/injuries"
+    }
+   ]
+  }
+ }
+}
