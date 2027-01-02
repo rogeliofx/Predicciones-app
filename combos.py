@@ -7,7 +7,7 @@ from datetime import timezone
 from zoneinfo import ZoneInfo
 
 FARGO = ZoneInfo("America/Chicago")
-MAXIMO = 6   # partidos por combo
+MAXIMO = 3   # partidos por combo
 
 def opciones(filas, final):
     """[(partido, [[resultado, prob. de la app, prob. de Kalshi]])] de quién gana o empata, por fecha."""
@@ -31,7 +31,7 @@ def calculadora(filas, final):
         return ""
     datos = json.dumps(juegos, ensure_ascii=False).replace("<", "\\u003c")
     return (ESTILO + '<details id="calc"><summary>Compara tu combo con el precio de Kalshi</summary>'
-            f"<p>Elige de 2 a {MAXIMO} partidos. Prepara el mismo combo en Kalshi, sin comprarlo, y copia aquí lo que pagarías y lo que cobrarías.</p>"
+            f"<p>Elige 2 o {MAXIMO} partidos. Prepara el mismo combo en Kalshi, sin comprarlo, y copia aquí lo que pagarías y lo que cobrarías.</p>"
             '<div id="calcpartidos"></div>'
             '<label>Total que pagas, con comisión ($)<input id="calcpaga" type="number" inputmode="decimal" min="0" step="any"></label>'
             '<label>Total que cobras si aciertas ($)<input id="calccobra" type="number" inputmode="decimal" min="0" step="any"></label>'
