@@ -21,7 +21,9 @@ COBRO, PROBABLE = (1.9, 2.25), .7     # lo que cobra un combo por cada dólar pu
 # reglas en prueba desde el 2027-01-02 con favoritos de 70¢ o más: (nombre, liga, diferencia de puntos, lado). No cambiarlas a mitad de la prueba.
 REGLAS = [("NFL: el favorito gana por 7 o más", "NFL", (6.5, 8.5), True),
           ("NBA: el favorito gana por 10 o más", "NBA", (9.5, 10.5), True),
-          ("NBA: el favorito no gana por 20 o más", "NBA", (19.5, 22), False)]
+          ("NBA: el favorito no gana por 20 o más", "NBA", (19.5, 22), False),
+          ("Fútbol: el favorito gana por 2 o más", "Fútbol", (1.5, 1.5), True),
+          ("Fútbol: el favorito no gana por 2 o más", "Fútbol", (1.5, 1.5), False)]
 FAVORITO, PARTE_IDEA, ANTES = .7, .02, 130   # precio mínimo del favorito, parte del capital inicial y minutos antes del partido
 
 def comision(sitio, n, precio, tasa):
@@ -167,13 +169,17 @@ def comprar_ideas(c, filas, final, ahora):
     hechas = {(x["motivo"], x["g"], x["f"]) for x in c["abiertas"] + c["cerradas"]}
     precios = {}
     for f in filas:   # {(liga, partido y equipo): {línea: {lado: fila}}}; la línea 0 es ganar el partido
-        m = re.fullmatch(r"KX(NBA|NFL)(GAME|SPREAD)-(\w+-[A-Z]+)(\d*)", f.get("ticker") or "")
-        if m and bool(m[4]) == (m[2] == "SPREAD") and ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(minutes=ANTES):
-            precios.setdefault((m[1], m[3]), {}).setdefault(int(m[4]) - .5 if m[4] else 0, {})["→ SÍ:" in f["pick"]] = f
+        m = re.fullmatch(r"KX\w+?(GAME|SPREAD)-(\w+-[A-Z]+)(\d*)", f.get("ticker") or "")
+        if m and f["tipo"] in ("Partido · GAME", "Partido · SPREAD", "Margen") and bool(m[3]) == (m[1] == "SPREAD") and ahora + timedelta(minutes=10) < f["fecha"] < ahora + timedelta(minutes=ANTES):
+            precios.setdefault((f["liga"], m[2]), {}).setdefault(int(m[3]) - .5 if m[3] else 0, {})["→ SÍ:" in f["pick"]] = f
     for (liga, _), lineas in sorted(precios.items()):
         gana = lineas.get(0, {}).get(True)
         if not gana or not FAVORITO <= gana["precio"] < 1:
             continue
+        for lados in lineas.values():   # en fútbol la app solo trae el SÍ: comprar el NO cuesta 1 menos lo que pagan por el SÍ
+            if True in lados and False not in lados:
+                f = lados[True]
+                lados[False] = dict(f, pick=f["pick"].replace("→ SÍ:", "→ NO:"), precio=round(1 - 2 * f["mid"] + f["precio"], 4), mid=1 - f["mid"], contrario=f)
         for nombre, de, (desde, hasta), si in REGLAS:
             f = next((lineas[k][si] for k in sorted(lineas) if k and desde <= k <= hasta and si in lineas[k] and .01 < lineas[k][si]["precio"] < .99), None)
             if de != liga or not f or (nombre, f["partido"], f["fecha"].isoformat()) in hechas:
@@ -183,7 +189,7 @@ def comprar_ideas(c, filas, final, ahora):
             while n and n * f["precio"] + comision("Kalshi", n, f["precio"], .07) > tope + 1e-9:
                 n -= 1
             if n:
-                anotar(c, f, "Kalshi", n, f["precio"], round(n * f["precio"] + comision("Kalshi", n, f["precio"], .07), 2), final(f), nombre, ahora)
+                anotar(c, f, "Kalshi", n, f["precio"], round(n * f["precio"] + comision("Kalshi", n, f["precio"], .07), 2), 1 - final(f["contrario"]) if "contrario" in f else final(f), nombre, ahora)
 
 def comprar(c, filas, final, ahora):
     """Primero lo que tiene ventaja; con el resto, una compra pequeña del tipo de mercado menos probado."""

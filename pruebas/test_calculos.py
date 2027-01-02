@@ -203,6 +203,12 @@ class Calculos(unittest.TestCase):
             simulador.comprar_ideas(c, filas, lambda f: f["mid"], ahora)
         self.assertEqual(sorted((x["ticker"], x["si"]) for x in c["abiertas"]), [("KXNBASPREAD-AB-A11", True), ("KXNBASPREAD-AB-A21", False), ("KXNFLSPREAD-EF-E8", True)])
         self.assertTrue(all(18 < x["pagado"] <= 20 for x in c["abiertas"]))
+        futbol_ = [fila("EPL", "GAME", "ARSIPS-ARS", .8), fila("EPL", "SPREAD", "ARSIPS-ARS2", .55), fila("EPL", "SPREAD", "ARSIPS-ARS3", .3)]
+        for f in futbol_:
+            f.update(liga="Fútbol", mid=f["precio"] - .01, tipo="Partido · GAME" if "GAME" in f["ticker"] else "Margen")
+        c = dict(capital=1000.0, libre=1000.0, abiertas=[], cerradas=[], curva=[])
+        simulador.comprar_ideas(c, futbol_, lambda f: f["mid"], ahora)
+        self.assertEqual([(x["ticker"], x["si"], x["precio"], x["p"]) for x in c["abiertas"]], [("KXEPLSPREAD-ARSIPS-ARS2", True, .55, .54), ("KXEPLSPREAD-ARSIPS-ARS2", False, .47, .46)])
 
     def test_combo_espera_a_todos_los_partidos(self):
         x = dict(ticker="A+B", si=True, n=10, pagado=3.3, f="2027-01-03T01:00:00+00:00", piernas=[dict(t="A", f="2027-01-02T01:00:00+00:00"), dict(t="B", f="2027-01-03T01:00:00+00:00")])
