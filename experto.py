@@ -1,12 +1,13 @@
 """Analista experto: nivel del equipo, bajas, cansancio, mariscal de campo, casas de apuestas y lectura de noticias con IA.
 
+Solo aporta números: por decisión de Rogelio, la app no muestra al analista ni a la IA. El porqué queda en docs/experto.json.
+
 Los coeficientes salen de partidos reales (NBA 2023-27: 4.474; NFL 2018-27: 2.475), prediciendo siempre con datos anteriores
 a cada partido. Con las bajas, el error propio en NBA bajó de 0,214 a 0,208; con el mariscal de campo, en NFL, de 0,221 a 0,218.
 """
-import html, math, re
+import math, re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 import red
 
 RESUMEN = "https://site.api.espn.com/apis/site/v2/sports/{}/summary"
@@ -18,6 +19,7 @@ IA_HORAS, IA_TOPE = 30, .12   # cuánto dura un análisis de IA y cuánto puede 
 # Kalshi, casas y analista. En 4.238 partidos esta mezcla acierta igual que Kalshi solo; con más peso propio, empeora.
 PESOS, PESOS_SIN_CASAS = (.40, .40, .20), (.80, 0, .20)
 AUSENCIA = {"out": 1, "injured reserve": 1, "suspension": 1, "doubtful": .9, "questionable": .5, "day-to-day": .5}
+COMENTARIO = (("probable", .15), ("should play", .15), ("expected to play", .15), ("doubtful", .9))   # matiza a los que están en duda
 LIGAS = ("NBA", "NFL")
 CASAS, PRONOSTICO_ESPN, ANALISIS = {}, {}, {}
 
@@ -90,8 +92,12 @@ def leer_bajas(d):
             estado = i.get("status", "")
             ident = next((m.group(1) for l in i["athlete"].get("links", []) if (m := re.search(r"/id/(\d+)", l.get("href", "")))), None)
             if ident and estado.lower() in AUSENCIA:
+                p = AUSENCIA[estado.lower()]
+                if p == .5:
+                    nota = (i.get("shortComment") or "").lower()
+                    p = next((v for clave, v in COMENTARIO if clave in nota), p)
                 salida.setdefault(t.get("displayName"), {}).setdefault(ident, (
-                    AUSENCIA[estado.lower()], i["athlete"].get("displayName", "?"), estado, (i.get("details") or {}).get("returnDate")))
+                    p, i["athlete"].get("displayName", "?"), estado, (i.get("details") or {}).get("returnDate")))
     return salida
 
 def falta_el_dia(baja, fecha):
@@ -218,7 +224,7 @@ class NBA:
                 return 1 if sin <= 2 else .5 if sin <= 6 else 0   # sin jugar y sin parte médico: no está claro
             f = self.equipo(e, j["fecha"], juega)
             fichas.append(f)
-            notas[eq] = [f"{nombres.get(i, '?')} ({minutos:.0f} min por partido{'' if p == 0 else ', en duda'})"
+            notas[eq] = [f"{nombres.get(i, '?')} ({minutos:.0f} min por partido{'' if p == 0 else ', probable' if p > .8 else ', en duda'})"
                          for pierde, i, minutos, p in f["ausentes"][:5] if pierde > .5]
             if f["seguidos"]:
                 notas[eq].append("juega en días seguidos")
@@ -277,7 +283,7 @@ class NFL:
             for i, nombre in orden:   # cada suplente entra con la probabilidad de que falten los anteriores
                 p = 1 - falta_el_dia(lista[i], j["fecha"]) if i in lista else 1
                 valor += libre * p * self.valor(i)
-                notas[eq].append(f"mariscal {nombre}" + (" (baja)" if p <= .1 else " (en duda)" if p < 1 else ""))
+                notas[eq].append(f"mariscal {nombre}" + (" (baja)" if p <= .1 else " (probable)" if .8 < p < 1 else " (en duda)" if p < 1 else ""))
                 libre *= 1 - p
                 if libre < .05:
                     break
@@ -312,7 +318,7 @@ def leer_ia(errores):
         datos = red.pedir(IA)["partidos"]
     except Exception as e:
         if getattr(getattr(e, "response", None), "status_code", None) != 404:
-            errores.append(f"Análisis de IA no disponible ({type(e).__name__})")
+            errores.append(f"Noticias no disponibles ({type(e).__name__})")
         return {}
     salida, ahora = {}, datetime.now(timezone.utc)
     for clave, x in datos.items():
@@ -375,30 +381,6 @@ def mezclar(f):
 def final(f):
     k, c, e = f["pesos"]
     return k * f["mid"] + c * (f["casas"] or 0) + e * f["equipos"]
-
-def texto(clave, eq):
-    """El razonamiento del analista para el equipo elegido, en palabras."""
-    a, e = ANALISIS.get(clave), html.escape
-    if not a:
-        return ""
-    signo = 1 if eq == a["local"] else -1
-    gira = lambda p: p if signo == 1 else 1 - p
-    lineas = [f"• {e(g)}: {round(signo * v * 100):+d} puntos" for g, v in sorted(a["factores"].items(), key=lambda kv: -abs(kv[1]))]
-    for t in (eq, a["visita"] if signo == 1 else a["local"]):
-        lineas.append(f"• {e(t)}: {e('; '.join(a['notas'].get(t) or ['sin bajas importantes']))}")
-    if a["casas"]:
-        lineas.append(f"• Casas de apuestas ({e(a['casas'][1])}): {gira(a['casas'][0]):.0%}")
-    if a["espn"] is not None:
-        lineas.append(f"• Pronóstico de ESPN (solo para comparar): {gira(a['espn']):.0%}")
-    salida = f"<p><strong>Por qué lo ve así el analista</strong> (datos: {gira(a['datos']):.0%} para {e(eq)})<br>{'<br>'.join(lineas)}</p>"
-    if a["ia"]:
-        x = a["ia"]
-        razones = "".join(f"<br>• {e(r)}" for r in x["razones"])
-        fuentes = " · ".join(f'<a href="{e(u, quote=True)}" target="_blank" rel="noopener">{e(t)}</a>' for t, u in x["fuentes"])
-        hora = datetime.fromisoformat(x["visto"]).astimezone(ZoneInfo("America/Chicago")).strftime("%d/%m %H:%M (Fargo)")
-        salida += (f"<p><strong>Lectura de la inteligencia artificial: {gira(x['p']):.0%} para {e(eq)}</strong> ({hora})<br>"
-                   f"{e(x['resumen'])}{razones}{f'<br>Fuentes: {fuentes}' if fuentes else ''}</p>")
-    return salida
 
 def publicar(filas):
     """docs/experto.json: lo que la IA necesita leer de cada partido próximo."""
