@@ -41,7 +41,8 @@ struct PantallaPartidos: View {
                 }
                 let libres = abiertos
                 Rejilla {
-                    ForEach(visibles) { p in
+                    // sin suscripción, primero los que se pueden abrir
+                    ForEach(suscripcion.esPro ? visibles : visibles.filter { libres.contains($0.id) } + visibles.filter { !libres.contains($0.id) }) { p in
                         if suscripcion.esPro || libres.contains(p.id) {
                             NavigationLink(value: p) { Fila(partido: p) }.buttonStyle(.plain)
                         } else {
@@ -172,7 +173,7 @@ struct PantallaJuntos: View {
                     Candado(texto: "Disponible con la suscripción")
                 } else {
                     ForEach(Juntos.delDia(almacen.partidos), id: \.dia) { dia, grupos in
-                        Text(dia.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "es")))).font(.title3.bold())
+                        Text(dia.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "es_US")))).font(.title3.bold())
                         Rejilla {
                             ForEach(grupos, id: \.self) { g in
                                 Tarjeta {

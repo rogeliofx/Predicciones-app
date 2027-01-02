@@ -47,6 +47,14 @@ final class Pruebas: XCTestCase {
         XCTAssertFalse(Avisos.elegidos(d.partidos, favoritos: [p.local], ahora: p.fecha).contains(p))
     }
 
+    /// La tienda de pruebas tarda un poco en avisar de los cambios.
+    private func esperar(_ s: Suscripcion, pro: Bool) async {
+        for _ in 0..<40 where s.esPro != pro {
+            try? await Task.sleep(for: .milliseconds(500))
+            await s.comprobar()
+        }
+    }
+
     /// Comprar activa la suscripción y, al caducar, se cierra. Usa la tienda de pruebas de Xcode, sin dinero.
     func testSuscripcion() async throws {
         let tienda = try SKTestSession(configurationFileNamed: "Suscripcion")
@@ -58,10 +66,10 @@ final class Pruebas: XCTestCase {
         XCTAssertNotNil(s.oferta)
         XCTAssertFalse(s.esPro)
         try await tienda.buyProduct(identifier: Suscripcion.producto)
-        await s.comprobar()
+        await esperar(s, pro: true)
         XCTAssertTrue(s.esPro)
         try tienda.expireSubscription(productIdentifier: Suscripcion.producto)
-        await s.comprobar()
+        await esperar(s, pro: false)
         XCTAssertFalse(s.esPro)
     }
 }

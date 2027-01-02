@@ -9,8 +9,8 @@ extension Color {
 extension Double { var porciento: String { "\(Int((self * 100).rounded())) %" } }
 
 extension Date {
-    var corta: String { formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(Locale(identifier: "es"))) }
-    var dia: String { formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "es"))) }
+    var corta: String { formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(Locale(identifier: "es_US"))) }
+    var dia: String { formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "es_US"))) }
 }
 
 let ligas = ["NFL", "NBA", "MLB", "Fútbol"]

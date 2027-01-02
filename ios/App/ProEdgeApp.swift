@@ -8,7 +8,7 @@ struct ProEdgeApp: App {
     var body: some Scene {
         WindowGroup {
             Inicio().environment(almacen).environment(suscripcion)
-                .preferredColorScheme(.dark).tint(.accentColor).environment(\.locale, Locale(identifier: "es"))
+                .preferredColorScheme(.dark).tint(.accentColor).environment(\.locale, Locale(identifier: "es_US"))
         }
     }
 }

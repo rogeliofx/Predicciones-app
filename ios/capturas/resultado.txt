@@ -1,9 +1,0 @@
-xcodebuild test: 65
-** TEST FAILED **
-/Users/runner/work/Predicciones-app/Predicciones-app/ios/Pruebas/Pruebas.swift:62: error: -[Pruebas.Pruebas testSuscripcion] : XCTAssertTrue failed
-Test Case '-[Pruebas.Pruebas testAvisosSoloDeFavoritos]' passed (0.026 seconds).
-Test Case '-[Pruebas.Pruebas testEjemploSeMueveAHoy]' passed (0.022 seconds).
-Test Case '-[Pruebas.Pruebas testLeeLosDatos]' passed (0.023 seconds).
-Test Case '-[Pruebas.Pruebas testSorpresasSonPocoProbables]' passed (0.023 seconds).
-Test Case '-[Pruebas.Pruebas testSuscripcion]' failed (3.636 seconds).
-Test Case '-[Pruebas.Pruebas testVariosALaVez]' passed (0.287 seconds).
