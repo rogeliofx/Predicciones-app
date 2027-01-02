@@ -720,7 +720,8 @@ def main():
             APRENDIDO.update(probs)
             if liga in experto.LIGAS:
                 try:   # si falla, queda el método anterior
-                    APRENDIDO.update(experto.analizar(liga, base.LIGAS[liga]["ruta"], juegos, BAJAS.get(base.LIGAS[liga]["ruta"], {}), t_ia.result()))
+                    APRENDIDO.update(experto.analizar(liga, base.LIGAS[liga]["ruta"], juegos, BAJAS.get(base.LIGAS[liga]["ruta"], {}), t_ia.result(),
+                        lambda e, nombre, ruta=base.LIGAS[liga]["ruta"]: bool(nombre) and html.escape(nombre) in plantilla(ruta, e)))
                 except Exception as e:
                     errores.append(f"{liga}: sin bajas ni casas de apuestas en el porcentaje ({type(e).__name__})")
             o, c = valor_y_calibracion(liga, juegos, filas)
