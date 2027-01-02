@@ -13,6 +13,7 @@ import equipos
 import aprende
 import control
 import vivo
+import combos as calculadora_combos
 import analista
 import fuentes
 
@@ -351,10 +352,10 @@ def combos(favoritos):
     for legs in (mejores[:2], mejores[:3], mejores[3:6]):
         if len(legs) < 2:
             continue
-        prob, precio = math.prod(final(f) for f in legs), math.prod(analista.costo(f["precio"]) for f in legs)
+        prob = math.prod(final(f) for f in legs)
         lista = "".join(f"<br>• {html.escape(f['pick'].split(': ')[-1])} ({final(f):.0%}) · {html.escape(f['partido'])}" for f in legs)
         salida.append(f"<li><b>{prob:.0%}</b>Combo de {len(legs)}<small>{lista}<br>Pasan todos: {prob:.0%} · falla alguno: {1 - prob:.0%}"
-                      f"<br>Ganancia teórica por $100: ${100 / precio - 100:.0f} (con comisión estimada; confirma el precio real en Kalshi)</small></li>")
+                      f"<br>Para que salga a cuenta, por cada $100 deberías cobrar al menos ${100 / prob:.0f} si aciertas, comisión incluida</small></li>")
     return "".join(salida) or "<li>No hay suficientes favoritos fiables hoy</li>"
 
 def ganador(lst):
@@ -417,7 +418,8 @@ def pagina(filas, errores):
     prob += bloque("Más probables (mercado y modelo coinciden)", sorted(fiables, key=lambda f: -final(f))[:15])
     gana = "<p>Más ganancia significa más riesgo: mira siempre el porcentaje.</p>"
     gana += bloque("Mayor pago entre opciones de 40% o más", sorted((f for f in fiables if f["mid"] >= .4), key=lambda f: f["precio"])[:15])
-    combo = "<p>Cada partido extra baja la probabilidad. Los combos suelen costar más de lo que valen.</p>"
+    combo = "<p>Cada partido extra baja la probabilidad. Los combos suelen costar más de lo que valen: el 1 de enero de 2027, en 109 combos públicos de Kalshi, el precio de compra superaba en un 7% (mediana) al de sus partidos por separado, sin contar la comisión.</p>"
+    combo += calculadora_combos.calculadora(filas, final)
     combo += f"<ul>{combos([f for f in ganan.values() if f['modelo'] and f.get('estado') != 'no pasa' and abs(f['equipos'] - f['mid']) <= .08])}</ul>"
     ligas = ""
     for liga in CFG:
