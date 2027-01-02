@@ -3,7 +3,8 @@
 Solo aporta números: por decisión de Rogelio, la app no muestra al analista ni a la IA. El porqué queda en docs/experto.json.
 
 Los coeficientes salen de partidos reales (NBA 2023-27: 4.474; NFL 2018-27: 2.475), prediciendo siempre con datos anteriores
-a cada partido. Con las bajas, el error propio en NBA bajó de 0,214 a 0,208; con el mariscal de campo, en NFL, de 0,221 a 0,218.
+a cada partido, salvo las alineaciones: se usó quién jugó de verdad. En NBA (1.834 partidos) el error propio es 0,205 sabiendo
+quién juega y 0,210 sin saberlo; en vivo, con el parte médico, debería quedar entre los dos.
 """
 import math, re
 from collections import defaultdict
@@ -15,7 +16,7 @@ CUADRO = "https://site.api.espn.com/apis/site/v2/sports/{}/teams/{}/depthcharts"
 CAJAS = "docs/cache/cajas/{}-{}.json"   # estadísticas de jugadores de cada partido terminado, un archivo por mes
 # lo escribe la tarea diaria de IA; va en otra rama para no mezclarse con los datos de cada hora
 IA = "https://raw.githubusercontent.com/rogeliofx/predicciones-app/claude/project-thread-p0cknn/ia/analisis.json"
-IA_HORAS, IA_TOPE = 30, .12   # cuánto dura un análisis de IA y cuánto puede mover el número del analista
+IA_HORAS, IA_TOPE, IA_CAMBIO = 30, .12, .06   # cuánto dura un análisis de IA y cuánto puede mover el número del analista
 # Kalshi, casas y analista. En 4.238 partidos esta mezcla acierta igual que Kalshi solo; con más peso propio, empeora.
 PESOS, PESOS_SIN_CASAS = (.40, .40, .20), (.80, 0, .20)
 AUSENCIA = {"out": 1, "injured reserve": 1, "suspension": 1, "doubtful": .9, "questionable": .5, "day-to-day": .5}
@@ -28,6 +29,9 @@ sigmoide = lambda z: 1 / (1 + math.exp(-recorte(z, 30)))
 
 # ---------- datos ----------
 
+COLUMNAS = {"NBA": "MIN PTS FG 3PT FT REB AST TO STL BLK OREB DREB PF +/-".split(),
+            "NFL": "completions/passingAttempts passingYards yardsPerPassAttempt passingTouchdowns interceptions sacks-sackYardsLost".split()}
+
 def leer_caja(liga, d):
     """Del resumen de un partido: ({equipo: [[jugador, ...]]}, {jugador: nombre})."""
     salida, nombres = {}, {}
@@ -36,6 +40,9 @@ def leer_caja(liga, d):
         for s in t.get("statistics", []):
             if liga == "NFL" and s.get("name") != "passing":
                 continue
+            esperadas = COLUMNAS[liga]
+            if (s.get("names") or s.get("keys") or [])[:len(esperadas)] != esperadas:
+                raise RuntimeError("ESPN cambió las columnas")   # mejor sin dato que con un dato equivocado
             for a in s.get("athletes", []):
                 try:
                     fila = (valor_nba if liga == "NBA" else valor_qb)(a["stats"])
@@ -69,14 +76,17 @@ def cajas(liga, ruta, juegos):
             meses[f"{j['fecha']:%Y%m}"].append(j)
     guardadas = {m: red.leer_json(CAJAS.format(liga.lower(), m), {"j": {}, "n": {}}) for m in meses}
     faltan = [(m, j) for m, lista in meses.items() for j in lista if j["id"] not in guardadas[m]["j"]]
-    cambios, todas, nombres = set(), {}, {}
+    cambios, todas, nombres, fallos = set(), {}, {}, 0
     for (m, j), (d, error) in zip(faltan, red.en_paralelo(lambda x: leer_caja(liga, red.pedir(RESUMEN.format(ruta), {"event": x[1]["id"]})), faltan)):
         completa = d and sum(bool(v) for v in d[0].values()) == 2
+        fallos += error is not None
         viejo = datetime.now(timezone.utc) - j["fecha"] > timedelta(days=3)
         if not error and (completa or viejo):   # si aún no está completa, se vuelve a pedir en la próxima hora
             guardadas[m]["j"][j["id"]] = d[0]
             guardadas[m]["n"].update(d[1])
             cambios.add(m)
+    if fallos > 20:
+        raise RuntimeError("faltan demasiados partidos")
     for m, g in guardadas.items():
         if m in cambios:
             red.guardar_json(CAJAS.format(liga.lower(), m), g)
@@ -213,7 +223,7 @@ class NBA:
             self.ultimo[e] = j["fecha"]
             self.fechas[e] = self.fechas[e][-5:] + [j["fecha"]]
 
-    def proximo(self, j, bajas, nombres):
+    def proximo(self, j, bajas, nombres, en_plantilla):
         self.temporada(campana("NBA", j["fecha"]))
         fichas, notas = [], {}
         for eq, e in zip((j["local"], j["visita"]), ids(j)):
@@ -221,7 +231,10 @@ class NBA:
             def juega(i, sin):
                 if i in lista:
                     return 1 - falta_el_dia(lista[i], j["fecha"])
-                return 1 if sin <= 2 else .5 if sin <= 6 else 0   # sin jugar y sin parte médico: no está claro
+                if sin <= 2:
+                    return 1
+                # lleva tiempo sin jugar y ya no está de baja: si sigue en la plantilla, puede volver; si no, se fue
+                return .5 if sin <= 6 or en_plantilla(e, nombres.get(i)) else 0
             f = self.equipo(e, j["fecha"], juega)
             fichas.append(f)
             notas[eq] = [f"{nombres.get(i, '?')} ({minutos:.0f} min por partido{'' if p == 0 else ', probable' if p > .8 else ', en duda'})"
@@ -273,7 +286,7 @@ class NFL:
     def programado(self, j):
         pass
 
-    def proximo(self, j, bajas, nombres):
+    def proximo(self, j, bajas, nombres, en_plantilla):
         self.temporada(campana("NFL", j["fecha"]))
         valores, notas = [], {}
         for eq, e in zip((j["local"], j["visita"]), ids(j)):
@@ -308,6 +321,7 @@ COEF = {"NBA": (-.0772, dict(nivel=.10136, casa=.26056, plantel=.09501, seguidos
 
 def probabilidad(liga, x, sin=()):
     base, w = COEF[liga]
+    base = base if x["casa"] else 0   # en campo neutral nadie tiene ventaja de partida
     return sigmoide(base + sum(w[k] * x[k] for k in w if k not in sin))
 
 # ---------- lectura de noticias con IA ----------
@@ -325,7 +339,7 @@ def leer_ia(errores):
         try:
             visto, p = datetime.fromisoformat(x["visto"]), float(x["p_local"])
             if 0 < p < 1 and visto <= ahora < visto + timedelta(hours=IA_HORAS):
-                salida[clave] = dict(p=p, visto=x["visto"], resumen=str(x.get("resumen", ""))[:900],
+                salida[clave] = dict(p=p, datos=float(x["p_datos"]), visto=x["visto"], resumen=str(x.get("resumen", ""))[:900],
                                      razones=[str(r)[:300] for r in x.get("razones", [])[:6]],
                                      fuentes=[(str(f["titulo"])[:120], f["url"]) for f in x.get("fuentes", [])[:6]
                                               if str(f.get("url", "")).startswith("https://")])
@@ -337,7 +351,7 @@ clave_ia = lambda liga, j: f"{liga}|{j['fecha'].isoformat()}|{j['visita']} @ {j[
 
 # ---------- conclusión ----------
 
-def analizar(liga, ruta, juegos, bajas, ia):
+def analizar(liga, ruta, juegos, bajas, ia, en_plantilla=lambda equipo, nombre: False):
     """{(liga, fecha, partido): probabilidad del local} y guarda en ANALISIS el porqué de cada una."""
     juegos = validos(juegos)
     datos, nombres = cajas(liga, ruta, juegos)
@@ -351,10 +365,12 @@ def analizar(liga, ruta, juegos, bajas, ia):
         if not j["pre"] or j["fecha"] <= ahora:   # en juego: solo cuenta para el cansancio de los siguientes
             m.programado(j)
             continue
-        x, notas = m.proximo(j, bajas, nombres)
+        x, notas = m.proximo(j, bajas, nombres, en_plantilla)
         m.programado(j)
         p = probabilidad(liga, x)
         clave, lectura = (liga, j["fecha"], f"{j['visita']} @ {j['local']}"), ia.get(clave_ia(liga, j))
+        if lectura and abs(p - lectura["datos"]) > IA_CAMBIO:
+            lectura = None   # los datos cambiaron desde que la IA leyó las noticias: su número ya no vale
         final = p + recorte(lectura["p"] - p, IA_TOPE) if lectura else p
         probs[clave] = max(.02, min(.98, final))
         ANALISIS[clave] = dict(local=j["local"], visita=j["visita"], datos=p, p=probs[clave], notas=notas, ia=lectura,
