@@ -210,6 +210,21 @@ class Calculos(unittest.TestCase):
         simulador.comprar_ideas(c, futbol_, lambda f: f["mid"], ahora)
         self.assertEqual([(x["ticker"], x["si"], x["precio"], x["p"]) for x in c["abiertas"]], [("KXEPLSPREAD-ARSIPS-ARS2", True, .55, .54), ("KXEPLSPREAD-ARSIPS-ARS2", False, .47, .46)])
 
+    def test_orden_limite_solo_cuenta_si_se_llena(self):
+        ahora = datetime(2027, 1, 2, 12, tzinfo=timezone.utc)
+        f = dict(liga="NBA", tipo="Partido · TOTAL", pick="x → SÍ: y", precio=.52, mid=.50, equipos=.52, ticker="A", fecha=ahora + timedelta(hours=5), partido="P")
+        def kalshi(vendidos):
+            return lambda u, q: {"trades": [dict(count_fp=str(vendidos), taker_side="no", yes_price_dollars="0.48", no_price_dollars="0.52"),
+                                            dict(count_fp="999", taker_side="yes", yes_price_dollars="0.52", no_price_dollars="0.48")]} if u.endswith("trades") else \
+                                {"markets": [dict(ticker="A", yes_bid_dollars="0.4800", yes_ask_dollars="0.5200", yes_bid_size_fp="100", yes_ask_size_fp="50")]}
+        for vendidos, compras in ((120, 0), (150, 1)):   # delante hay 100 contratos y la orden es de 41
+            c = dict(libre=1000.0, abiertas=[], cerradas=[], curva=[])
+            simulador.comprar_limite(c, [f], lambda f: .51, ahora, kalshi(0))
+            self.assertEqual((c["libre"], c["abiertas"], c["ordenes"][0]["precio"], c["ordenes"][0]["n"]), (1000, [], .48, 41))
+            simulador.comprar_limite(c, [f], lambda f: .51, ahora + timedelta(hours=1), kalshi(vendidos))
+            self.assertEqual((len(c["abiertas"]), len(c["ordenes"])), (compras, 1 - compras))
+            self.assertAlmostEqual(c["libre"], 1000 - sum(x["pagado"] for x in c["abiertas"]))
+
     def test_combo_espera_a_todos_los_partidos(self):
         x = dict(ticker="A+B", si=True, n=10, pagado=3.3, f="2027-01-03T01:00:00+00:00", piernas=[dict(t="A", f="2027-01-02T01:00:00+00:00"), dict(t="B", f="2027-01-03T01:00:00+00:00")])
         c = dict(libre=0.0, abiertas=[x], cerradas=[])
